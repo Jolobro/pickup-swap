@@ -1,0 +1,63 @@
+#pragma once
+
+// The pickup table: the ONLY place pickup data lives.
+// Adding or retuning a pickup never touches DSP code.
+//
+// Values are approximate *loaded* responses (typical pots, ~500 pF cable),
+// starting points to be tuned by ear. When a value changes after an ear test,
+// log why in docs/tuning-log.md; cite measured sources in docs/pickup-sources.md.
+//
+// IMPORTANT: the order here is the order of the Source/Target choice lists, and
+// DAW sessions save the *index*. Append new pickups at the end; never reorder or
+// delete entries, or saved sessions will load the wrong pickup.
+
+#include <array>
+#include <string_view>
+
+namespace pickupswap
+{
+
+struct PickupModel
+{
+    std::string_view id;
+    std::string_view name;
+    double f0Hz;     // loaded resonant frequency
+    double q;        // peak sharpness
+    double levelDb;  // output relative to a PAF-style humbucker
+    std::string_view usedBy;
+};
+
+inline constexpr std::array kPickups {
+    PickupModel { "gibson_hb_modern", "Gibson modern humbucker",          2600.0, 1.8,  0.0, "Les Paul stock (default source)" },
+    PickupModel { "paf",              "Gibson PAF / '57 humbucker",       2800.0, 1.9,  0.0, "Harrison's \"Lucy\" Les Paul" },
+    PickupModel { "lp70s_hb",         "'70s Les Paul humbucker",          3000.0, 1.9,  0.0, "Dean DeLeo (STP)" },
+    PickupModel { "p90",              "Gibson P-90",                      3000.0, 2.4,  1.0, "Epiphone Casino; Les Paul Special/TV" },
+    PickupModel { "strat_vintage",    "Fender Strat vintage single coil", 4200.0, 2.2, -3.0, "Harrison/Lennon Strats; Gish-era Corgan" },
+    PickupModel { "tele_bridge",      "Fender Tele bridge",               3800.0, 2.5, -2.0, "DeLeo (\"Vasoline\" Tele), Iha" },
+    PickupModel { "jazzmaster",       "Fender Jazzmaster",                3100.0, 2.6, -1.0, "Kevin Shields (MBV)" },
+    PickupModel { "jaguar",           "Fender Jaguar",                    4800.0, 2.4, -4.0, "Corgan (\"sad guitar\"), Shields" },
+    PickupModel { "rick_toaster",     "Rickenbacker \"toaster\"",         4500.0, 2.8, -3.0, "Lennon 325, Harrison 360/12" },
+    PickupModel { "filtertron",       "Gretsch Filter'Tron",              4800.0, 2.0, -3.0, "Harrison (Duo Jet / Country Gent)" },
+    PickupModel { "lace_blue",        "Lace Sensor Blue",                 5000.0, 1.0, -4.0, "Greenwood Tele Plus neck; Corgan Strat neck" },
+    PickupModel { "lace_red",         "Lace Sensor Red",                  3200.0, 1.0, -1.0, "Corgan Strat bridge" },
+    PickupModel { "lace_red_dually",  "Lace Sensor Red-Red Dually",       2700.0, 1.0,  2.0, "Greenwood Tele Plus bridge" },
+    PickupModel { "wide_range",       "Fender Wide Range humbucker",      3500.0, 1.8,  1.0, "Thom Yorke (Tele Deluxe)" },
+    PickupModel { "dimarzio_corgan",  "DiMarzio Billy Corgan humbucker",  3000.0, 1.6,  3.0, "Corgan signature Strat (2008)" },
+};
+
+inline constexpr int kNumPickups = static_cast<int> (kPickups.size());
+
+constexpr int pickupIndex (std::string_view id)
+{
+    for (int i = 0; i < kNumPickups; ++i)
+        if (kPickups[(size_t) i].id == id)
+            return i;
+    return -1;
+}
+
+inline constexpr int kDefaultSourceIndex = pickupIndex ("gibson_hb_modern");
+inline constexpr int kDefaultTargetIndex = pickupIndex ("jazzmaster");
+
+static_assert (kDefaultSourceIndex >= 0 && kDefaultTargetIndex >= 0);
+
+} // namespace pickupswap
