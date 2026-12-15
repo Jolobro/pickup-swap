@@ -27,7 +27,8 @@ juce_add_plugin(PickupSwap
 
 target_sources(PickupSwap PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    Source/PickupArt.cpp)
 
 target_include_directories(PickupSwap PRIVATE Source)
 
@@ -50,3 +51,13 @@ enable_testing()
 add_executable(PickupSwapTests tests/DspTests.cpp)
 target_include_directories(PickupSwapTests PRIVATE Source)
 add_test(NAME PickupSwapDsp COMMAND PickupSwapTests)
+
+# ------------------------------------------------------------ GUI snapshot ----
+# Not built by default: renders the plugin window to PNGs for checking the GUI.
+#   cmake --build build --config Release --target GuiSnapshot
+juce_add_console_app(GuiSnapshot)
+set_target_properties(GuiSnapshot PROPERTIES EXCLUDE_FROM_ALL TRUE)
+target_sources(GuiSnapshot PRIVATE tools/GuiSnapshot.cpp)
+target_include_directories(GuiSnapshot PRIVATE $<TARGET_PROPERTY:PickupSwap,INCLUDE_DIRECTORIES>)
+target_compile_definitions(GuiSnapshot PRIVATE $<TARGET_PROPERTY:PickupSwap,COMPILE_DEFINITIONS>)
+target_link_libraries(GuiSnapshot PRIVATE PickupSwap)

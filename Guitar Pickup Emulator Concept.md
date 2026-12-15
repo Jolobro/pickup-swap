@@ -19,7 +19,9 @@ and spend the effort on good presets and tuning by ear.
 - Test DAW / host: Logic Pro (plus the Standalone app for quick checks)
 - Code map: pickup table `Source/PickupTable.h`, presets `Source/Presets.h`,
   filter `Source/SwapFilter.h`, smoothing/mixing `Source/PickupSwapEngine.h`,
-  tests `tests/DspTests.cpp`
+  tests `tests/DspTests.cpp`, pickup drawings `Source/PickupArt.h/.cpp`
+- Check the GUI without a DAW: build target `GuiSnapshot`, then run it with an output
+  folder; it renders the window and every pickup drawing to PNG
 - The user's guitar (default source): Gibson Les Paul, stock humbuckers
   <!-- add model/year if known, e.g. Burstbucker, 490R/498T, '57 Classic -->
 

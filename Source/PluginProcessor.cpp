@@ -38,6 +38,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createL
     auto percent = AudioParameterFloatAttributes().withLabel ("%")
         .withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)); });
 
+    auto decimals = [] (const char* label, int places)
+    {
+        return AudioParameterFloatAttributes().withLabel (label)
+            .withStringFromValueFunction ([places] (float v, int) { return String (v, places); });
+    };
+
     auto qRange = NormalisableRange<float> (0.5f, 2.0f);
     qRange.setSkewForCentre (1.0f);
 
@@ -48,17 +54,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createL
                                                 NormalisableRange<float> (0.0f, 100.0f), 100.0f, percent),
         std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::resTrim, 1 }, "Resonance trim",
                                                 NormalisableRange<float> (-1.0f, 1.0f), 0.0f,
-                                                AudioParameterFloatAttributes().withLabel ("oct")),
+                                                decimals ("oct", 2)),
         std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::qTrim, 1 }, "Q trim", qRange, 1.0f,
-                                                AudioParameterFloatAttributes().withLabel ("x")),
+                                                decimals ("x", 2)),
         std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::cable, 1 }, "Cable",
                                                 NormalisableRange<float> (300.0f, 1500.0f, 1.0f), 500.0f,
-                                                AudioParameterFloatAttributes().withLabel ("pF")),
+                                                AudioParameterFloatAttributes().withLabel ("pF")
+                                                    .withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)); })),
         std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::levelMatch, 1 }, "Level match",
                                                 NormalisableRange<float> (0.0f, 100.0f), 100.0f, percent),
         std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::output, 1 }, "Output",
                                                 NormalisableRange<float> (-12.0f, 12.0f), 0.0f,
-                                                AudioParameterFloatAttributes().withLabel ("dB")),
+                                                decimals ("dB", 1)),
     };
 }
 
