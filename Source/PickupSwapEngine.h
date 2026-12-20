@@ -6,6 +6,7 @@
 // physical parameters, never the coefficients.
 
 #include "PickupTable.h"
+#include "PositionShift.h"
 #include "SwapFilter.h"
 
 #include <algorithm>
@@ -25,6 +26,10 @@ struct SwapSettings
     double cablePf = 500.0;         // 300..1500 pF, target f0 *= sqrt(500/C)
     double levelMatch = 1.0;        // 0..1 of the level difference applied
     double outputDb = 0.0;          // -12..+12
+
+    bool positionShift = false;     // off = the v1 sound, exactly
+    double sourcePosition = kBridgePosition;  // fraction of scale length from the bridge
+    double targetPosition = kNeckPosition;
 };
 
 // What a set of settings means for the filter, before smoothing.
@@ -71,15 +76,24 @@ public:
     {
         sampleRate = newSampleRate;
         alpha = 1.0 - std::exp (-kSubBlock / (kSmoothingSeconds * sampleRate));
+        for (auto& p : shifters)
+            p.prepare (sampleRate);
         reset();
     }
 
-    void setSettings (const SwapSettings& s) noexcept { settings = s; }
+    void setSettings (const SwapSettings& s) noexcept
+    {
+        settings = s;
+        settings.sourcePosition = std::clamp (s.sourcePosition, kMinPosition, kMaxPosition);
+        settings.targetPosition = std::clamp (s.targetPosition, kMinPosition, kMaxPosition);
+    }
 
     // Jump straight to the current settings and clear the filter state.
     void reset() noexcept
     {
         current = targetState();
+        for (auto& p : shifters)
+            p.reset();
         for (auto& f : filters)
         {
             f.reset();
@@ -98,6 +112,7 @@ public:
 
             const State prev = current;
             current.glideTowards (goal, alpha);
+            const bool shifting = prev.depth > 0.0 || current.depth > 0.0;
 
             const auto coeffs = designSwap (current.source(), current.target(), sampleRate);
             for (int ch = 0; ch < numChannels; ++ch)
@@ -111,12 +126,23 @@ public:
             {
                 float* x = channels[ch] + start;
                 auto& f = filters[(size_t) ch];
+                auto& p = shifters[(size_t) ch];
 
                 for (int i = 0; i < n; ++i)
                 {
                     const double t = (i + 1) / (double) n;
                     const double in = x[i];
-                    const double wet = f.process (in);
+                    double moved = in;
+                    if (shifting)
+                        moved = p.process (in, prev.sourcePos + (current.sourcePos - prev.sourcePos) * t,
+                                               prev.targetPos + (current.targetPos - prev.targetPos) * t,
+                                               prev.depth + (current.depth - prev.depth) * t);
+                    else
+                        p.push (in);
+
+                    double wet = f.process (moved);
+                    if (shifting && std::fabs (wet) < 1.0e-30)
+                        wet = 0.0;  // the tail's last samples would be denormal floats
                     x[i] = (float) (in  * (dry0 + (dry1 - dry0) * t)
                                   + wet * (wet0 + (wet1 - wet0) * t));
                 }
@@ -131,12 +157,13 @@ private:
     {
         double logF0s = 0, qs = 1, logF0t = 0, qt = 1;
         double wetGainDb = 0, outputDb = 0, amount = 1;
+        double sourcePos = kBridgePosition, targetPos = kNeckPosition, depth = 0, makeupDb = 0;
 
         Resonance source() const { return { std::exp2 (logF0s), qs }; }
         Resonance target() const { return { std::exp2 (logF0t), qt }; }
 
         static double dbToGain (double db) { return std::pow (10.0, db / 20.0); }
-        double wetGain() const { return amount * dbToGain (wetGainDb + outputDb); }
+        double wetGain() const { return amount * dbToGain (wetGainDb + makeupDb + outputDb); }
         double dryGain() const { return (1.0 - amount) * dbToGain (outputDb); }
 
         void glideTowards (const State& g, double a)
@@ -147,6 +174,14 @@ private:
             step (wetGainDb, g.wetGainDb);
             step (outputDb, g.outputDb);
             step (amount, g.amount);
+            step (sourcePos, g.sourcePos);
+            step (targetPos, g.targetPos);
+            step (depth, g.depth);
+            step (makeupDb, g.makeupDb);
+
+            // Finish the fade-out, so that "off" is a true bypass.
+            if (g.depth == 0.0 && depth < 1.0e-6)
+                depth = makeupDb = 0.0;
         }
     };
 
@@ -159,6 +194,13 @@ private:
         s.wetGainDb = r.wetGainDb;
         s.outputDb = r.outputDb;
         s.amount = r.amount;
+        s.sourcePos = settings.sourcePosition;
+        s.targetPos = settings.targetPosition;
+        if (settings.positionShift)
+        {
+            s.depth = kPositionDepth;
+            s.makeupDb = positionMakeupDb (s.sourcePos, s.targetPos);
+        }
         return s;
     }
 
@@ -167,6 +209,7 @@ private:
     double sampleRate = 48000.0;
     double alpha = 1.0;
     std::array<Biquad, kMaxChannels> filters;
+    std::array<PositionShifter, kMaxChannels> shifters;
 };
 
 } // namespace pickupswap

@@ -20,12 +20,55 @@ private:
 
     juce::String heading;
     juce::ComboBox box;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
+    juce::ParameterAttachment attachment;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PickupCard)
 };
 
-class PickupSwapEditor final : public juce::AudioProcessorEditor, private juce::Timer
+// One end of the position shift: a string from bridge to neck, with the usual
+// pickup spots marked. Click a spot, or drag for anything in between.
+class PositionPicker final : public juce::Component
+{
+public:
+    PositionPicker (juce::AudioProcessorValueTreeState&, const char* paramID, const juce::String& heading);
+
+    void resized() override;
+
+private:
+    struct Spot
+    {
+        juce::TextButton button;
+        double percent;
+    };
+
+    juce::Label label;
+    juce::Slider slider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    std::array<Spot, 3> spots;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PositionPicker)
+};
+
+// The on/off switch and the two positions. Off leaves the v1 sound.
+class PositionPanel final : public juce::Component
+{
+public:
+    explicit PositionPanel (juce::AudioProcessorValueTreeState&);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void showState();
+
+    juce::ToggleButton toggle { "Position shift" };
+    PositionPicker from, to;
+    juce::AudioProcessorValueTreeState::ButtonAttachment attachment;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PositionPanel)
+};
+
+class PickupSwapEditor final : public juce::AudioProcessorEditor
 {
 public:
     explicit PickupSwapEditor (PickupSwapProcessor&);
@@ -42,14 +85,9 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
 
-    void timerCallback() override { syncPresetDisplay(); }
-    void syncPresetDisplay();
-
-    PickupSwapProcessor& pickupProcessor;
     juce::LookAndFeel_V4 look;
-    juce::ComboBox presetBox;
-    juce::Label hintLabel;
     PickupCard sourceCard, targetCard;
+    PositionPanel positionPanel;
     std::array<Knob, 6> knobs;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PickupSwapEditor)

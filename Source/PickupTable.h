@@ -17,9 +17,26 @@
 namespace pickupswap
 {
 
+// The folders in the pickup menus, in menu order.
+enum class PickupType { humbucker, miniHumbucker, singleCoil, laceSensor };
+
+struct PickupFolder
+{
+    PickupType type;
+    std::string_view name;
+};
+
+inline constexpr std::array kPickupFolders {
+    PickupFolder { PickupType::humbucker,     "Humbuckers" },
+    PickupFolder { PickupType::miniHumbucker, "Single-coil-size humbuckers" },
+    PickupFolder { PickupType::singleCoil,    "Single coils" },
+    PickupFolder { PickupType::laceSensor,    "Lace Sensors" },
+};
+
 struct PickupModel
 {
     std::string_view id;
+    PickupType type;
     std::string_view name;
     double f0Hz;     // loaded resonant frequency
     double q;        // peak sharpness
@@ -28,21 +45,26 @@ struct PickupModel
 };
 
 inline constexpr std::array kPickups {
-    PickupModel { "gibson_hb_modern", "Gibson modern humbucker",          2600.0, 1.8,  0.0, "Les Paul stock (default source)" },
-    PickupModel { "paf",              "Gibson PAF / '57 humbucker",       2800.0, 1.9,  0.0, "Harrison's \"Lucy\" Les Paul" },
-    PickupModel { "lp70s_hb",         "'70s Les Paul humbucker",          3000.0, 1.9,  0.0, "Dean DeLeo (STP)" },
-    PickupModel { "p90",              "Gibson P-90",                      3000.0, 2.4,  1.0, "Epiphone Casino; Les Paul Special/TV" },
-    PickupModel { "strat_vintage",    "Fender Strat vintage single coil", 4200.0, 2.2, -3.0, "Harrison/Lennon Strats; Gish-era Corgan" },
-    PickupModel { "tele_bridge",      "Fender Tele bridge",               3800.0, 2.5, -2.0, "DeLeo (\"Vasoline\" Tele), Iha" },
-    PickupModel { "jazzmaster",       "Fender Jazzmaster",                3100.0, 2.6, -1.0, "Kevin Shields (MBV)" },
-    PickupModel { "jaguar",           "Fender Jaguar",                    4800.0, 2.4, -4.0, "Corgan (\"sad guitar\"), Shields" },
-    PickupModel { "rick_toaster",     "Rickenbacker \"toaster\"",         4500.0, 2.8, -3.0, "Lennon 325, Harrison 360/12" },
-    PickupModel { "filtertron",       "Gretsch Filter'Tron",              4800.0, 2.0, -3.0, "Harrison (Duo Jet / Country Gent)" },
-    PickupModel { "lace_blue",        "Lace Sensor Blue",                 5000.0, 1.0, -4.0, "Greenwood Tele Plus neck; Corgan Strat neck" },
-    PickupModel { "lace_red",         "Lace Sensor Red",                  3200.0, 1.0, -1.0, "Corgan Strat bridge" },
-    PickupModel { "lace_red_dually",  "Lace Sensor Red-Red Dually",       2700.0, 1.0,  2.0, "Greenwood Tele Plus bridge" },
-    PickupModel { "wide_range",       "Fender Wide Range humbucker",      3500.0, 1.8,  1.0, "Thom Yorke (Tele Deluxe)" },
-    PickupModel { "dimarzio_corgan",  "DiMarzio Billy Corgan humbucker",  3000.0, 1.6,  3.0, "Corgan signature Strat (2008)" },
+    PickupModel { "gibson_hb_modern", PickupType::humbucker,     "Gibson modern humbucker",          2600.0, 1.8,  0.0, "Les Paul stock (default source)" },
+    PickupModel { "paf",              PickupType::humbucker,     "Gibson PAF / '57 humbucker",       2800.0, 1.9,  0.0, "Harrison's \"Lucy\" Les Paul" },
+    PickupModel { "lp70s_hb",         PickupType::humbucker,     "'70s Les Paul humbucker",          3000.0, 1.9,  0.0, "Dean DeLeo (STP)" },
+    PickupModel { "p90",              PickupType::singleCoil,    "Gibson P-90",                      3000.0, 2.4,  1.0, "Epiphone Casino; Les Paul Special/TV" },
+    PickupModel { "strat_vintage",    PickupType::singleCoil,    "Fender Strat vintage single coil", 4200.0, 2.2, -3.0, "Harrison, Lennon, DeLeo; Gish-era Corgan" },
+    PickupModel { "tele_bridge",      PickupType::singleCoil,    "Fender Tele bridge",               3800.0, 2.5, -2.0, "DeLeo (\"Vasoline\" Tele), Iha" },
+    PickupModel { "jazzmaster",       PickupType::singleCoil,    "Fender Jazzmaster",                3100.0, 2.6, -1.0, "Kevin Shields (MBV)" },
+    PickupModel { "jaguar",           PickupType::singleCoil,    "Fender Jaguar",                    4800.0, 2.4, -4.0, "Corgan (\"sad guitar\"), Shields" },
+    PickupModel { "rick_toaster",     PickupType::singleCoil,    "Rickenbacker \"toaster\"",         4500.0, 2.8, -3.0, "Lennon 325, Harrison 360/12" },
+    PickupModel { "filtertron",       PickupType::humbucker,     "Gretsch Filter'Tron",              4800.0, 2.0, -3.0, "Harrison (Duo Jet / Country Gent)" },
+    PickupModel { "lace_blue",        PickupType::laceSensor,    "Lace Sensor Blue",                 2100.0, 1.0, -2.0, "Greenwood Tele Plus neck; Corgan Strat neck" },
+    PickupModel { "lace_red",         PickupType::laceSensor,    "Lace Sensor Red",                  1850.0, 1.0, -1.0, "Corgan Strat bridge" },
+    PickupModel { "lace_red_dually",  PickupType::laceSensor,    "Lace Sensor Red-Red Dually",       1450.0, 1.0,  2.0, "Greenwood Tele Plus bridge" },
+    PickupModel { "wide_range",       PickupType::humbucker,     "Fender Wide Range humbucker",      3500.0, 1.8,  1.0, "Thom Yorke (Tele Deluxe)" },
+    PickupModel { "dimarzio_corgan",  PickupType::miniHumbucker, "DiMarzio Billy Corgan humbucker",  3000.0, 1.6,  3.0, "Corgan signature Strat (2008)" },
+    PickupModel { "jb_jr",            PickupType::miniHumbucker, "Seymour Duncan JB Jr.",            2300.0, 1.4,  3.0, "O'Brien EOB Strat bridge" },
+    PickupModel { "texas_special",    PickupType::singleCoil,    "Fender Texas Special Strat",       3950.0, 2.1, -2.0, "O'Brien EOB Strat middle" },
+    PickupModel { "lace_gold",        PickupType::laceSensor,    "Lace Sensor Gold",                 3600.0, 1.0, -3.0, "O'Brien's Clapton Strats" },
+    PickupModel { "lipstick",         PickupType::singleCoil,    "Danelectro lipstick",              5200.0, 1.6, -4.0, "DeLeo's Danelectro (STP, 2010)" },
+    PickupModel { "lace_silver",      PickupType::laceSensor,    "Lace Sensor Silver",               3000.0, 1.0, -2.5, "Corgan Strat middle" },
 };
 
 inline constexpr int kNumPickups = static_cast<int> (kPickups.size());

@@ -3,7 +3,6 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "PickupSwapEngine.h"
-#include "Presets.h"
 
 namespace ParamID
 {
@@ -15,6 +14,9 @@ namespace ParamID
     inline constexpr const char* cable      = "cable";
     inline constexpr const char* levelMatch = "levelMatch";
     inline constexpr const char* output     = "output";
+    inline constexpr const char* posShift   = "posShift";
+    inline constexpr const char* sourcePos  = "sourcePos";
+    inline constexpr const char* targetPos  = "targetPos";
 }
 
 class PickupSwapProcessor final : public juce::AudioProcessor
@@ -37,10 +39,13 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    int getNumPrograms() override { return pickupswap::kNumPresets; }
-    int getCurrentProgram() override { return currentProgram.load(); }
-    void setCurrentProgram (int index) override;
-    const juce::String getProgramName (int index) override;
+    // No built-in presets: the host saves and loads them. 0 is fine for AU and
+    // Standalone, and 1 would list a do-nothing "Untitled" preset. Other plugin
+    // formats may need at least 1.
+    int getNumPrograms() override { return 0; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -51,10 +56,8 @@ public:
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     pickupswap::SwapSettings readSettings() const;
-    void setParam (const char* id, float plainValue);
 
     pickupswap::PickupSwapEngine engine;
-    std::atomic<int> currentProgram { 0 };
 
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pTarget = nullptr;
@@ -64,6 +67,9 @@ private:
     std::atomic<float>* pCable = nullptr;
     std::atomic<float>* pLevelMatch = nullptr;
     std::atomic<float>* pOutput = nullptr;
+    std::atomic<float>* pPosShift = nullptr;
+    std::atomic<float>* pSourcePos = nullptr;
+    std::atomic<float>* pTargetPos = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PickupSwapProcessor)
 };

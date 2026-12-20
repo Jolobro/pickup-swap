@@ -12,7 +12,7 @@ const juce::Colour kText       { 0xffeceae4 };
 const juce::Colour kDimText    { 0xffa9abb2 };
 const juce::Colour kAccent     { 0xffe0a23c };
 
-constexpr int kMargin = 18, kHeaderHeight = 62, kCardHeight = 258, kArrowWidth = 44;
+constexpr int kMargin = 18, kHeaderHeight = 62, kCardHeight = 258, kArrowWidth = 44, kPositionHeight = 124;
 
 juce::String toString (std::string_view s) { return juce::String::fromUTF8 (s.data(), (int) s.size()); }
 juce::Font font (float size, bool bold = false)
@@ -23,15 +23,33 @@ juce::Font font (float size, bool bold = false)
 
 // ------------------------------------------------------------------- card ---
 PickupCard::PickupCard (juce::AudioProcessorValueTreeState& apvts, const char* paramID, const juce::String& h)
-    : heading (h)
+    : heading (h),
+      attachment (*apvts.getParameter (paramID), [this] (float index)
+      {
+          box.setSelectedId (juce::roundToInt (index) + 1, juce::dontSendNotification);
+          repaint();
+      })
 {
-    for (int i = 0; i < kNumPickups; ++i)
-        box.addItem (toString (kPickups[(size_t) i].name), i + 1);
+    // Item id = table index + 1. JUCE's ComboBoxAttachment goes by position in
+    // the menu instead, which the folders make different from the table index.
+    for (const auto& folder : kPickupFolders)
+    {
+        juce::PopupMenu menu;
+        for (int i = 0; i < kNumPickups; ++i)
+            if (kPickups[(size_t) i].type == folder.type)
+                menu.addItem (i + 1, toString (kPickups[(size_t) i].name));
+        box.getRootMenu()->addSubMenu (toString (folder.name), menu);
+    }
 
     box.setTitle (heading);
-    box.onChange = [this] { repaint(); };
+    box.onChange = [this]
+    {
+        if (const int id = box.getSelectedId(); id > 0)
+            attachment.setValueAsCompleteGesture ((float) (id - 1));
+        repaint();
+    };
     addAndMakeVisible (box);
-    attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, paramID, box);
+    attachment.sendInitialUpdate();
 
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
@@ -53,7 +71,7 @@ void PickupCard::paint (juce::Graphics& g)
     g.setFont (font (13, true));
     g.drawText (heading, getLocalBounds().removeFromTop (34), juce::Justification::centred);
 
-    const int index = juce::jmax (0, box.getSelectedItemIndex());
+    const int index = juce::jmax (0, box.getSelectedId() - 1);
     drawPickup (g, artArea().toFloat(), index);
 
     g.setColour (kDimText);
@@ -73,11 +91,110 @@ void PickupCard::mouseUp (const juce::MouseEvent& e)
         box.showPopup();
 }
 
+// --------------------------------------------------------------- position ---
+PositionPicker::PositionPicker (juce::AudioProcessorValueTreeState& apvts, const char* paramID, const juce::String& heading)
+{
+    addAndMakeVisible (label);
+    label.setText (heading, juce::dontSendNotification);
+    label.setFont (font (13));
+    label.setJustificationType (juce::Justification::centredLeft);
+
+    addAndMakeVisible (slider);
+    slider.setTitle (heading);
+    slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 20);
+    slider.setTextValueSuffix (" %");
+
+    const std::pair<const char*, double> info[] = {
+        { "Bridge", kBridgePosition }, { "Middle", kMiddlePosition }, { "Neck", kNeckPosition }
+    };
+    for (size_t i = 0; i < spots.size(); ++i)
+    {
+        auto& spot = spots[i];
+        spot.percent = info[i].second * 100.0;
+        spot.button.setButtonText (info[i].first);
+        spot.button.setTitle (heading + " " + info[i].first);
+        spot.button.onClick = [this, percent = spot.percent]
+        {
+            const juce::Slider::ScopedDragNotification gesture (slider);
+            slider.setValue (percent, juce::sendNotificationSync);
+        };
+        addAndMakeVisible (spot.button);
+    }
+
+    slider.onValueChange = [this]
+    {
+        for (auto& spot : spots)
+            spot.button.setToggleState (std::abs (slider.getValue() - spot.percent) < 0.05, juce::dontSendNotification);
+    };
+    attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, paramID, slider);
+    slider.onValueChange();
+}
+
+void PositionPicker::resized()
+{
+    auto area = getLocalBounds();
+    label.setBounds (area.removeFromTop (22));
+    auto buttons = area.removeFromTop (24);
+    slider.setBounds (area.removeFromTop (28));
+
+    // Each button sits right above its spot on the slider.
+    for (auto& spot : spots)
+        spot.button.setBounds (buttons.withWidth (58).withX (
+            juce::jmax (0, slider.getX() + juce::roundToInt (slider.getPositionOfValue (spot.percent)) - 29)));
+}
+
+PositionPanel::PositionPanel (juce::AudioProcessorValueTreeState& apvts)
+    : from (apvts, ParamID::sourcePos, "Your pickup is at"),
+      to (apvts, ParamID::targetPos, "Move it to"),
+      attachment (apvts, ParamID::posShift, toggle)
+{
+    addAndMakeVisible (toggle);
+    addAndMakeVisible (from);
+    addAndMakeVisible (to);
+    toggle.onStateChange = [this] { showState(); };
+    showState();
+}
+
+void PositionPanel::showState()
+{
+    const bool on = toggle.getToggleState();
+    for (auto* picker : { &from, &to })
+    {
+        picker->setEnabled (on);
+        picker->setAlpha (on ? 1.0f : 0.4f);
+    }
+}
+
+void PositionPanel::paint (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (kPanel);
+    g.fillRoundedRectangle (bounds, 10);
+    g.setColour (kOutline);
+    g.drawRoundedRectangle (bounds, 10, 1);
+
+    g.setColour (kDimText);
+    g.setFont (font (12));
+    g.drawText ("% of string length from the bridge", getLocalBounds().removeFromTop (36).reduced (14, 0),
+                juce::Justification::centredRight);
+}
+
+void PositionPanel::resized()
+{
+    auto area = getLocalBounds().reduced (14, 0);
+    toggle.setBounds (area.removeFromTop (36).removeFromLeft (150).withSizeKeepingCentre (150, 26));
+
+    const int width = (getWidth() - kArrowWidth) / 2 - 28;  // lines up with the cards above
+    from.setBounds (area.removeFromLeft (width));
+    to.setBounds (area.removeFromRight (width));
+}
+
 // ----------------------------------------------------------------- editor ---
 PickupSwapEditor::PickupSwapEditor (PickupSwapProcessor& p)
-    : AudioProcessorEditor (p), pickupProcessor (p),
+    : AudioProcessorEditor (p),
       sourceCard (p.apvts, ParamID::source, "YOUR GUITAR"),
-      targetCard (p.apvts, ParamID::target, "SOUNDS LIKE")
+      targetCard (p.apvts, ParamID::target, "SOUNDS LIKE"),
+      positionPanel (p.apvts)
 {
     look.setColour (juce::ComboBox::backgroundColourId, kBackground);
     look.setColour (juce::ComboBox::outlineColourId, kOutline);
@@ -93,31 +210,20 @@ PickupSwapEditor::PickupSwapEditor (PickupSwapProcessor& p)
     look.setColour (juce::Slider::textBoxTextColourId, kText);
     look.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     look.setColour (juce::Label::textColourId, kDimText);
+    look.setColour (juce::Slider::trackColourId, kAccent);
+    look.setColour (juce::Slider::backgroundColourId, kOutline);
+    look.setColour (juce::ToggleButton::textColourId, kText);
+    look.setColour (juce::ToggleButton::tickColourId, kAccent);
+    look.setColour (juce::ToggleButton::tickDisabledColourId, kDimText);
+    look.setColour (juce::TextButton::buttonColourId, kBackground);
+    look.setColour (juce::TextButton::buttonOnColourId, kAccent);
+    look.setColour (juce::TextButton::textColourOffId, kText);
+    look.setColour (juce::TextButton::textColourOnId, kBackground);
     setLookAndFeel (&look);
 
-    for (int i = 0; i < kNumPresets; ++i)
-        presetBox.addItem (toString (kPresets[(size_t) i].name), i + 1);
-
-    presetBox.setTitle ("Preset");
-    presetBox.onChange = [this]
-    {
-        // Always apply: picking the current preset again restores its settings.
-        const int index = presetBox.getSelectedItemIndex();
-        if (index >= 0)
-        {
-            pickupProcessor.setCurrentProgram (index);
-            pickupProcessor.updateHostDisplay (juce::AudioProcessor::ChangeDetails().withProgramChanged (true));
-        }
-        syncPresetDisplay();
-    };
-
-    hintLabel.setFont (font (13));
-    hintLabel.setJustificationType (juce::Justification::centredRight);
-
-    addAndMakeVisible (presetBox);
-    addAndMakeVisible (hintLabel);
     addAndMakeVisible (sourceCard);
     addAndMakeVisible (targetCard);
+    addAndMakeVisible (positionPanel);
 
     struct KnobInfo { const char* id; const char* name; const char* suffix; };
     const KnobInfo infos[] = {
@@ -146,29 +252,12 @@ PickupSwapEditor::PickupSwapEditor (PickupSwapProcessor& p)
             p.apvts, infos[i].id, k.slider);
     }
 
-    syncPresetDisplay();
-    startTimerHz (10);
-    setSize (740, 468);
+    setSize (740, 468 + 12 + kPositionHeight);
 }
 
 PickupSwapEditor::~PickupSwapEditor()
 {
     setLookAndFeel (nullptr);
-}
-
-void PickupSwapEditor::syncPresetDisplay()
-{
-    const int index = juce::jlimit (0, kNumPresets - 1, pickupProcessor.getCurrentProgram());
-    if (presetBox.getSelectedItemIndex() != index && ! presetBox.isPopupActive())
-        presetBox.setSelectedItemIndex (index, juce::dontSendNotification);
-
-    // The position advice belongs to the preset's own target pickup.
-    const auto& preset = kPresets[(size_t) index];
-    const int target = juce::roundToInt (pickupProcessor.apvts.getRawParameterValue (ParamID::target)->load());
-    hintLabel.setText (target == pickupIndex (preset.targetId)
-                           ? "Guitar pickup switch: " + toString (preset.position)
-                           : juce::String(),
-                       juce::dontSendNotification);
 }
 
 void PickupSwapEditor::paint (juce::Graphics& g)
@@ -189,15 +278,15 @@ void PickupSwapEditor::resized()
 {
     auto area = getLocalBounds().reduced (kMargin, 0);
 
-    auto header = area.removeFromTop (kHeaderHeight);
-    header.removeFromLeft (150);
-    presetBox.setBounds (header.removeFromLeft (290).withSizeKeepingCentre (290, 30));
-    hintLabel.setBounds (header);
+    area.removeFromTop (kHeaderHeight);
 
     auto cards = area.removeFromTop (kCardHeight);
     const int cardWidth = (cards.getWidth() - kArrowWidth) / 2;
     sourceCard.setBounds (cards.removeFromLeft (cardWidth));
     targetCard.setBounds (cards.removeFromRight (cardWidth));
+
+    area.removeFromTop (12);
+    positionPanel.setBounds (area.removeFromTop (kPositionHeight));
 
     area.removeFromTop (12);
     area.removeFromBottom (10);

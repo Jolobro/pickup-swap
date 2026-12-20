@@ -202,6 +202,33 @@ void drawShape (Graphics& g, const PickupArt& art)
             laceCover (g, kCy + 32, body, accent);
             break;
 
+        case PickupShape::miniHumbucker:
+            singleCoilScrews (g);
+            plastic (g, centred (268, 66), 28, body);
+            poleRow (g, kCy - 13, 5.0f, false);
+            poleRow (g, kCy + 13, 5.0f, true);
+            break;
+
+        case PickupShape::lipstick:
+        {
+            // A plain chrome tube (a real lipstick case), lit from above.
+            singleCoilScrews (g);
+            const auto tube = centred (270, 54);
+            shadow (g, tube, 20);
+            juce::ColourGradient shine (body.darker (0.25f), 0, tube.getY(),
+                                        body.darker (0.75f), 0, tube.getBottom(), false);
+            shine.addColour (0.28, juce::Colours::white);
+            shine.addColour (0.5,  body);
+            shine.addColour (0.72, body.darker (0.5f));
+            shine.addColour (0.88, body);
+            g.setGradientFill (shine);
+            g.fillRoundedRectangle (tube, 20);
+            g.setColour (juce::Colours::black.withAlpha (0.5f));
+            g.drawRoundedRectangle (tube, 20, 1.0f);
+            g.drawLine (kCx, tube.getY(), kCx, tube.getBottom(), 1.2f);  // where the halves meet
+            break;
+        }
+
         case PickupShape::rails:
             singleCoilScrews (g);
             plastic (g, centred (268, 66), 28, body);

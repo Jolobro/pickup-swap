@@ -28,6 +28,9 @@ PickupSwapProcessor::PickupSwapProcessor()
     pCable      = apvts.getRawParameterValue (ParamID::cable);
     pLevelMatch = apvts.getRawParameterValue (ParamID::levelMatch);
     pOutput     = apvts.getRawParameterValue (ParamID::output);
+    pPosShift   = apvts.getRawParameterValue (ParamID::posShift);
+    pSourcePos  = apvts.getRawParameterValue (ParamID::sourcePos);
+    pTargetPos  = apvts.getRawParameterValue (ParamID::targetPos);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createLayout()
@@ -46,6 +49,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createL
 
     auto qRange = NormalisableRange<float> (0.5f, 2.0f);
     qRange.setSkewForCentre (1.0f);
+
+    // Percent of the scale length, measured from the bridge.
+    const NormalisableRange<float> positionRange ((float) (kMinPosition * 100.0), (float) (kMaxPosition * 100.0), 0.1f);
+    const auto positionText = decimals ("%", 1);
 
     return {
         std::make_unique<AudioParameterChoice> (ParameterID { ParamID::source, 1 }, "Source pickup", names, kDefaultSourceIndex),
@@ -66,6 +73,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createL
         std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::output, 1 }, "Output",
                                                 NormalisableRange<float> (-12.0f, 12.0f), 0.0f,
                                                 decimals ("dB", 1)),
+
+        // Added in v2. The version hint 2 keeps the v1 parameters in their old order for AU hosts.
+        // Off by default, so sessions saved with v1 sound the same.
+        std::make_unique<AudioParameterBool>   (ParameterID { ParamID::posShift, 2 }, "Position shift", false),
+        std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::sourcePos, 2 }, "Current position",
+                                                positionRange, (float) (kBridgePosition * 100.0), positionText),
+        std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::targetPos, 2 }, "New position",
+                                                positionRange, (float) (kNeckPosition * 100.0), positionText),
     };
 }
 
@@ -80,6 +95,9 @@ SwapSettings PickupSwapProcessor::readSettings() const
     s.cablePf          = pCable->load();
     s.levelMatch       = pLevelMatch->load() / 100.0;
     s.outputDb         = pOutput->load();
+    s.positionShift    = pPosShift->load() > 0.5f;
+    s.sourcePosition   = pSourcePos->load() / 100.0;
+    s.targetPosition   = pTargetPos->load() / 100.0;
     return s;
 }
 
@@ -111,38 +129,9 @@ void PickupSwapProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                     buffer.getNumSamples());
 }
 
-void PickupSwapProcessor::setParam (const char* id, float plainValue)
-{
-    if (auto* p = apvts.getParameter (id))
-        p->setValueNotifyingHost (p->convertTo0to1 (plainValue));
-}
-
-void PickupSwapProcessor::setCurrentProgram (int index)
-{
-    index = juce::jlimit (0, kNumPresets - 1, index);
-    currentProgram = index;
-
-    // Presets change the target and trims, never the source (that's your guitar).
-    const auto& preset = kPresets[(size_t) index];
-    setParam (ParamID::target,  (float) pickupIndex (preset.targetId));
-    setParam (ParamID::resTrim, (float) preset.resonanceTrimOct);
-    setParam (ParamID::qTrim,   (float) preset.qTrim);
-    setParam (ParamID::cable,   (float) preset.cablePf);
-}
-
-const juce::String PickupSwapProcessor::getProgramName (int index)
-{
-    if (! juce::isPositiveAndBelow (index, kNumPresets))
-        return {};
-    const auto name = kPresets[(size_t) index].name;
-    return juce::String (name.data(), name.size());
-}
-
 void PickupSwapProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    auto state = apvts.copyState();
-    state.setProperty ("program", currentProgram.load(), nullptr);
-    if (auto xml = state.createXml())
+    if (auto xml = apvts.copyState().createXml())
         copyXmlToBinary (*xml, destData);
 }
 
@@ -151,11 +140,7 @@ void PickupSwapProcessor::setStateInformation (const void* data, int sizeInBytes
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
     {
         if (xml->hasTagName (apvts.state.getType()))
-        {
-            auto state = juce::ValueTree::fromXml (*xml);
-            currentProgram = juce::jlimit (0, kNumPresets - 1, (int) state.getProperty ("program", 0));
-            apvts.replaceState (state);
-        }
+            apvts.replaceState (juce::ValueTree::fromXml (*xml));
     }
 }
 

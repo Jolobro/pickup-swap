@@ -14,7 +14,7 @@ enum class PickupShape
 {
     coveredHumbucker, openHumbucker, wideRange, filtertron, toaster,
     soapbar, jazzmaster, strat, teleBridge, jaguar,
-    lace, laceDual, rails
+    lace, laceDual, rails, miniHumbucker, lipstick
 };
 
 struct PickupArt
@@ -41,6 +41,11 @@ inline constexpr std::array kPickupArt {
     PickupArt { "lace_red_dually",  PickupShape::laceDual,         0xff232326, 0xffcf3030 },
     PickupArt { "wide_range",       PickupShape::wideRange,        0xffcfd4d8, 0 },
     PickupArt { "dimarzio_corgan",  PickupShape::rails,            0xfff1eee4, 0 },
+    PickupArt { "jb_jr",            PickupShape::miniHumbucker,    0xfff1eee4, 0 },
+    PickupArt { "texas_special",    PickupShape::strat,            0xfff4ead0, 0 },
+    PickupArt { "lace_gold",        PickupShape::lace,             0xfff1eee4, 0xffd2a02c },
+    PickupArt { "lipstick",         PickupShape::lipstick,         0xffcfd4d8, 0 },
+    PickupArt { "lace_silver",      PickupShape::lace,             0xfff1eee4, 0xff9aa0a6 },
 };
 
 constexpr const PickupArt* findPickupArt (std::string_view id)

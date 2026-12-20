@@ -2,7 +2,7 @@
 // Plain C++, no framework: prints each check and exits non-zero on failure.
 
 #include "PickupSwapEngine.h"
-#include "Presets.h"
+#include "PickupTable.h"
 
 #include <cmath>
 #include <cstdio>
@@ -233,6 +233,9 @@ void testAutomation()
         { "Q trim",         [] (SwapSettings& s, double ph) { s.qTrim = std::pow (2.0, std::sin (2 * kPi * 10 * ph)); } },
         { "cable",          [] (SwapSettings& s, double ph) { s.cablePf = 900 + 600 * std::sin (2 * kPi * 10 * ph); } },
         { "level match",    [] (SwapSettings& s, double ph) { s.levelMatch = 0.5 + 0.5 * std::sin (2 * kPi * 10 * ph); } },
+        { "position shift on/off (every 50 ms)", [] (SwapSettings& s, double ph) { s.positionShift = (int) (ph * 20) % 2 == 0; } },
+        { "current position", [] (SwapSettings& s, double ph) { s.positionShift = true; s.sourcePosition = 0.16 + 0.12 * std::sin (2 * kPi * 10 * ph); } },
+        { "new position",     [] (SwapSettings& s, double ph) { s.positionShift = true; s.targetPosition = 0.16 + 0.12 * std::sin (2 * kPi * 10 * ph); } },
         { "output",         [] (SwapSettings& s, double ph) { s.outputDb = 12.0 * std::sin (2 * kPi * 10 * ph); } },
     };
 
@@ -262,9 +265,223 @@ void testAutomation()
 }
 
 // ---------------------------------------------------------------------------
+std::vector<float> noise (int n)
+{
+    std::vector<float> buf ((size_t) n);
+    unsigned seed = 1;
+    for (auto& x : buf) { seed = seed * 1664525u + 1013904223u; x = (float) ((seed >> 8) / 8388608.0 - 1.0); }
+    return buf;
+}
+
+void testPositionShift()
+{
+    std::printf ("Position shift: off = v1, equal positions flat, zero latency, right response, no clicks, stable\n");
+
+    auto run = [] (PickupSwapEngine& e, std::vector<float> buf)
+    {
+        float* chans[] = { buf.data() };
+        e.process (chans, 1, (int) buf.size());
+        return buf;
+    };
+    auto makeEngine = [] (double fs, const SwapSettings& s)
+    {
+        PickupSwapEngine e;
+        e.prepare (fs);
+        e.setSettings (s);
+        e.reset();
+        return e;
+    };
+    auto maxDifference = [] (const std::vector<float>& a, const std::vector<float>& b)
+    {
+        double m = 0.0;
+        for (size_t i = 0; i < a.size(); ++i)
+            m = std::fmax (m, std::fabs ((double) a[i] - b[i]));
+        return m;
+    };
+
+    // Off must be v1, bit for bit: just the swap biquad and the level gain.
+    {
+        const auto in = noise (48000);
+        const SwapSettings off { .sourcePosition = 0.2, .targetPosition = 0.05 };
+        auto engine = makeEngine (48000.0, off);
+        const auto out = run (engine, in);
+
+        const auto r = resolve (off, 48000.0);
+        Resonance src { std::exp2 (std::log2 (r.source.f0Hz)), r.source.q };
+        Resonance tgt { std::exp2 (std::log2 (r.target.f0Hz)), r.target.q };
+        Biquad v1;
+        v1.setCoeffs (designSwap (src, tgt, 48000.0));
+        const double gain = std::pow (10.0, r.wetGainDb / 20.0);
+        auto expected = in;
+        for (auto& x : expected)
+            x = (float) (x * 0.0 + v1.process (x) * gain);
+        check (out == expected, "off is not identical to v1");
+
+        // Also after it has been on, once the fade-out has finished.
+        auto toggled = makeEngine (48000.0, off);
+        auto on = off;
+        on.positionShift = true;
+        toggled.setSettings (on);
+        run (toggled, in);
+        toggled.setSettings (off);
+        run (toggled, std::vector<float> (48000, 0.0f));
+        check (maxDifference (run (toggled, in), expected) < 1.0e-6, "switching off does not return to v1");
+    }
+
+    // Equal positions and pickups: output is the input.
+    for (double p : { kMinPosition, kBridgePosition, 0.1234, kMaxPosition })
+    {
+        const auto in = noise (9600);
+        auto e = makeEngine (44100.0, { .sourceIndex = 3, .targetIndex = 3, .positionShift = true,
+                                        .sourcePosition = p, .targetPosition = p });
+        check (maxDifference (run (e, in), in) < 1.0e-6, "equal positions are not flat");
+    }
+
+    // The measured response matches the formula, and the formula matches the real
+    // average over the strings (each string hears |sin (pi f p / f_open)|).
+    const std::pair<double, double> moves[] = {
+        { kBridgePosition, kNeckPosition }, { kNeckPosition, kBridgePosition },
+        { kBridgePosition, kMiddlePosition }, { kMiddlePosition, kNeckPosition } };
+    double worstFormula = 0.0, worstAverage = 0.0;
+    for (const auto& [from, to] : moves)
+    {
+        for (double fs : kSampleRates)
+        {
+            auto e = makeEngine (fs, { .sourceIndex = 0, .targetIndex = 0, .positionShift = true,
+                                       .sourcePosition = from, .targetPosition = to });
+            std::vector<float> impulse ((size_t) (fs / 4), 0.0f);
+            impulse[0] = 1.0f;
+            const auto h = run (e, impulse);
+            for (double f : logSweep (40.0, 5000.0, 60))
+            {
+                double re = 0.0, im = 0.0;
+                for (size_t i = 0; i < h.size(); ++i)
+                {
+                    const double w = 2.0 * kPi * f * (double) i / fs;
+                    re += h[i] * std::cos (w);
+                    im -= h[i] * std::sin (w);
+                }
+                const double expected = db (positionShiftMagnitude (from, to, kPositionDepth, f)) + positionMakeupDb (from, to);
+                worstFormula = std::fmax (worstFormula, std::fabs (db (std::hypot (re, im)) - expected));
+            }
+        }
+
+        auto stringPower = [] (double p, double f)
+        {
+            double sum = 0.0;
+            for (double open : kOpenStringsHz)
+                sum += std::pow (std::sin (kPi * f * p / open), 2.0);
+            return sum;
+        };
+        std::vector<double> errors;
+        double mean = 0.0;
+        for (double f : logSweep (80.0, 6000.0, 200))
+        {
+            errors.push_back (db (positionShiftMagnitude (from, to, kPositionDepth, f))
+                              - 10.0 * std::log10 (stringPower (to, f) / stringPower (from, f)));
+            mean += errors.back() / 200.0;
+        }
+        double sq = 0.0;
+        for (double x : errors)
+            sq += (x - mean) * (x - mean) / 200.0;
+        worstAverage = std::fmax (worstAverage, std::sqrt (sq));
+    }
+    std::printf ("  engine vs formula: worst %.3f dB; formula vs six-string average: worst %.2f dB RMS\n",
+                 worstFormula, worstAverage);
+    check (worstFormula <= 0.5, "response is off by " + std::to_string (worstFormula) + " dB");
+    check (worstAverage <= 1.0, "string average is off by " + std::to_string (worstAverage) + " dB RMS");
+
+    // Zero latency: a click comes out on the very sample it went in, as the largest
+    // peak, and the shift changes that first sample by the makeup gain only.
+    for (double fs : kSampleRates)
+        for (double from : { kMinPosition, 0.07, 0.15, 0.25, kMaxPosition })
+            for (double to : { kMinPosition, 0.07, 0.15, 0.25, kMaxPosition })
+                for (bool on : { false, true })
+                {
+                    auto e = makeEngine (fs, { .sourceIndex = 0, .targetIndex = 0, .positionShift = on,
+                                               .sourcePosition = from, .targetPosition = to });
+                    std::vector<float> click (4096, 0.0f);
+                    click[100] = 1.0f;
+                    const auto h = run (e, click);
+                    size_t first = 0, loudest = 0;
+                    while (first < h.size() - 1 && h[first] == 0.0f)
+                        ++first;
+                    for (size_t i = 0; i < h.size(); ++i)
+                        if (std::fabs (h[i]) > std::fabs (h[loudest]))
+                            loudest = i;
+                    const double direct = on ? std::pow (10.0, positionMakeupDb (from, to) / 20.0) : 1.0;
+                    check (first == 100 && loudest == 100 && std::fabs (h[100] - direct) < 1.0e-5,
+                           "latency moving " + std::to_string (from) + " -> " + std::to_string (to));
+                }
+
+    // No clicks: with neutral pickups and gains, so nothing hides one. The reference
+    // is the same sine at the loudest fixed position.
+    {
+        std::vector<float> sine (48000);
+        for (size_t i = 0; i < sine.size(); ++i)
+            sine[i] = (float) (0.25 * std::sin (2.0 * kPi * 110.0 * (double) i / 48000.0));
+        const SwapSettings base { .sourceIndex = 0, .targetIndex = 0, .positionShift = true };
+        constexpr size_t settle = 4800;
+
+        double reference = 0.0;
+        for (double from : { kMinPosition, 0.16, kMaxPosition })
+            for (double to : { kMinPosition, 0.16, kMaxPosition })
+            {
+                auto s = base;
+                s.sourcePosition = from;
+                s.targetPosition = to;
+                auto e = makeEngine (48000.0, s);
+                reference = std::fmax (reference, maxSecondDifference (run (e, sine), settle));
+            }
+
+        struct Move { const char* what; void (*apply) (SwapSettings&, int n); };
+        const Move switches[] = {
+            { "on/off",   [] (SwapSettings& s, int n) { s.positionShift = n % 2 == 0; } },
+            { "current position", [] (SwapSettings& s, int n) { s.sourcePosition = n % 2 == 0 ? kBridgePosition : kNeckPosition; } },
+            { "new position",     [] (SwapSettings& s, int n) { s.targetPosition = n % 2 == 0 ? kBridgePosition : kNeckPosition; } },
+        };
+        for (const auto& move : switches)
+        {
+            auto s = base;
+            auto e = makeEngine (48000.0, s);
+            auto buf = sine;
+            for (int start = 0; start < (int) buf.size(); start += 64)
+            {
+                move.apply (s, start / 2400);  // switch every 50 ms
+                e.setSettings (s);
+                float* chans[] = { buf.data() + start };
+                e.process (chans, 1, 64);
+            }
+            const double ratio = maxSecondDifference (buf, settle) / reference;
+            std::printf ("  switching %-17s %.2fx static\n", move.what, ratio);
+            check (ratio <= 2.0, std::string ("click when switching ") + move.what);
+        }
+    }
+
+    // Loud noise, then silence: bounded, and dies away with no NaN or denormals.
+    for (double fs : { 8000.0, 44100.0, 96000.0, 192000.0 })
+        for (double from : { kMinPosition, 0.07, 0.15, kMaxPosition })
+            for (double to : { kMinPosition, 0.07, 0.15, kMaxPosition })
+            {
+                auto e = makeEngine (fs, { .sourceIndex = 0, .targetIndex = 0, .positionShift = true,
+                                           .sourcePosition = from, .targetPosition = to });
+                auto in = noise ((int) fs);
+                std::fill (in.begin() + (long) in.size() / 2, in.end(), 0.0f);
+                const auto out = run (e, in);
+                const double bound = (1.0 + kPositionDepth) / (1.0 - kPositionDepth)
+                                   * std::pow (10.0, positionMakeupDb (from, to) / 20.0);
+                bool ok = std::fabs (out.back()) < 1.0e-5;
+                for (float y : out)
+                    ok = ok && std::isfinite (y) && std::fpclassify (y) != FP_SUBNORMAL && std::fabs (y) <= bound;
+                check (ok, "unstable moving " + std::to_string (from) + " -> " + std::to_string (to)
+                               + " @ " + std::to_string ((int) fs) + " Hz");
+            }
+}
+
+// ---------------------------------------------------------------------------
 void testTables()
 {
-    std::printf ("Tables: pickups and presets are well formed\n");
+    std::printf ("Tables: pickups are well formed\n");
     for (int i = 0; i < kNumPickups; ++i)
     {
         const auto& p = kPickups[(size_t) i];
@@ -273,7 +490,6 @@ void testTables()
         for (int j = 0; j < i; ++j)
             check (kPickups[(size_t) j].id != p.id, "duplicate id " + name (i));
     }
-    check (kNumPresets > 0, "no presets");
 }
 } // namespace
 
@@ -283,6 +499,7 @@ int main()
     testIdentity();
     testResponse();
     testStability();
+    testPositionShift();
     testAutomation();
 
     if (failures == 0)
