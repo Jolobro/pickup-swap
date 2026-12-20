@@ -30,7 +30,31 @@ struct SwapSettings
     bool positionShift = false;     // off = the v1 sound, exactly
     double sourcePosition = kBridgePosition;  // fraction of scale length from the bridge
     double targetPosition = kNeckPosition;
+
+    bool secondPickup = false;      // the target is two pickups switched on together
+    int secondIndex = kDefaultSecondIndex;
+    double secondPosition = kMiddlePosition;
 };
+
+// Two pickups wired in parallel, as the one pickup that comes closest.
+// With f0 measured on the same cable, inductance L ~ 1/f0^2, so:
+//   - the inductances combine, which adds up f0^2: the peak moves up
+//   - each pickup's voltage counts in proportion to 1/L, so to its f0^2
+// For low notes the blend really is one pickup at the weighted position. The notches
+// of a real blend ("quack") are left out: they differ per string, and averaging over
+// the strings wipes them out (tools/BlendTest.cpp). The Q is a guess.
+struct CombinedPickup
+{
+    double f0Hz, q, levelDb, position;
+};
+
+inline CombinedPickup combine (const PickupModel& a, double positionA, const PickupModel& b, double positionB)
+{
+    const double wa = a.f0Hz * a.f0Hz, wb = b.f0Hz * b.f0Hz;
+    const double va = wa * std::pow (10.0, a.levelDb / 20.0), vb = wb * std::pow (10.0, b.levelDb / 20.0);
+    return { std::sqrt (wa + wb), std::sqrt (a.q * b.q), 20.0 * std::log10 ((va + vb) / (wa + wb)),
+             (va * positionA + vb * positionB) / (va + vb) };
+}
 
 // What a set of settings means for the filter, before smoothing.
 struct ResolvedSwap
@@ -40,12 +64,17 @@ struct ResolvedSwap
     double wetGainDb;   // level-match part, applied to the wet signal only
     double outputDb;
     double amount;
+    double targetPosition;
 };
 
 inline ResolvedSwap resolve (const SwapSettings& s, double sampleRate)
 {
     const auto& src = kPickups[(size_t) std::clamp (s.sourceIndex, 0, kNumPickups - 1)];
-    const auto& tgt = kPickups[(size_t) std::clamp (s.targetIndex, 0, kNumPickups - 1)];
+    const auto& first = kPickups[(size_t) std::clamp (s.targetIndex, 0, kNumPickups - 1)];
+    const auto& second = kPickups[(size_t) std::clamp (s.secondIndex, 0, kNumPickups - 1)];
+    const CombinedPickup tgt = s.secondPickup
+        ? combine (first, s.targetPosition, second, s.secondPosition)
+        : CombinedPickup { first.f0Hz, first.q, first.levelDb, s.targetPosition };
 
     const double maxF = maxResonanceHz (sampleRate);
     auto clampF = [maxF] (double f) { return std::clamp (f, 100.0, maxF); };
@@ -62,6 +91,7 @@ inline ResolvedSwap resolve (const SwapSettings& s, double sampleRate)
     r.wetGainDb = (tgt.levelDb - src.levelDb) * std::clamp (s.levelMatch, 0.0, 1.0);
     r.outputDb  = std::clamp (s.outputDb, -12.0, 12.0);
     r.amount    = std::clamp (s.amount, 0.0, 1.0);
+    r.targetPosition = tgt.position;
     return r;
 }
 
@@ -86,6 +116,7 @@ public:
         settings = s;
         settings.sourcePosition = std::clamp (s.sourcePosition, kMinPosition, kMaxPosition);
         settings.targetPosition = std::clamp (s.targetPosition, kMinPosition, kMaxPosition);
+        settings.secondPosition = std::clamp (s.secondPosition, kMinPosition, kMaxPosition);
     }
 
     // Jump straight to the current settings and clear the filter state.
@@ -195,7 +226,7 @@ private:
         s.outputDb = r.outputDb;
         s.amount = r.amount;
         s.sourcePos = settings.sourcePosition;
-        s.targetPos = settings.targetPosition;
+        s.targetPos = r.targetPosition;
         if (settings.positionShift)
         {
             s.depth = kPositionDepth;

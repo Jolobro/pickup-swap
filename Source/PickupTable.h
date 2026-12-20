@@ -79,7 +79,8 @@ constexpr int pickupIndex (std::string_view id)
 
 inline constexpr int kDefaultSourceIndex = pickupIndex ("gibson_hb_modern");
 inline constexpr int kDefaultTargetIndex = pickupIndex ("jazzmaster");
+inline constexpr int kDefaultSecondIndex = pickupIndex ("lace_silver");
 
-static_assert (kDefaultSourceIndex >= 0 && kDefaultTargetIndex >= 0);
+static_assert (kDefaultSourceIndex >= 0 && kDefaultTargetIndex >= 0 && kDefaultSecondIndex >= 0);
 
 } // namespace pickupswap

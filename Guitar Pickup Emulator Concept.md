@@ -84,6 +84,21 @@ plugin can't tell the strings apart, so it averages the six echoes (standard tun
   and Amount blends both.
 - Off is bit-identical to v1, and v1 sessions load with it off.
 
+### Second pickup (v3, off by default)
+Makes the target two pickups switched on together, wired in parallel (e.g. Red Lace at
+the bridge + Silver in the middle). No new filter: the pair is turned into the one
+pickup that comes closest, then goes through the swap biquad and position shift.
+
+    f0       = √(f1² + f2²)                         (the inductances combine)
+    position = average, weighted by f0² · level     (lower inductance counts more)
+    level    = average, weighted by f0²
+    Q        = √(Q1 · Q2)                           (a guess; tune by ear)
+
+- The position only applies while Position shift is on.
+- **No quack.** The notches of a real blend differ per string, and averaging over the
+  strings removes them. A dedicated blend filter was tried in `tools/BlendTest.cpp`
+  and wasn't worth it.
+
 ### Parameters
 | Param | Range | Notes |
 |---|---|---|
@@ -98,6 +113,9 @@ plugin can't tell the strings apart, so it averages the six echoes (standard tun
 | Position shift | on/off | Default off (= v1) |
 | Current position | 4–28% | Where the user's pickup is, % of scale length from the bridge. Default bridge |
 | New position | 4–28% | Where it should sound like it is. Default neck |
+| Second pickup on | on/off | Default off (= v2) |
+| Second pickup | list | Default Lace Sensor Silver |
+| Second pickup position | 4–28% | Default middle |
 
 Position buttons (typical values, not measured): bridge 7%, middle 15%, neck 25%.
 
@@ -144,8 +162,8 @@ menu (in Logic, the menu in the plugin window's header).
 
 ## Known limitations (accepted)
 - **Position shift is an average over the strings.** It gets the overall tone of a
-  position, not the exact notches of each string, and it assumes standard tuning. It
-  models one pickup at a time, not two blended (e.g. the Les Paul switch in the middle).
+  position, not the exact notches of each string, and it assumes standard tuning. Two
+  pickups together get the right overall tone, but not the hollow notches ("quack").
 - **Humbucker vs single coil.** A humbucker's two coils sense two points on the
   string, which adds a mild upper-mid dip. Not modelled in v1; if needed, try a gentle
   peaking cut around 1.5–3 kHz on the single-coil targets.
@@ -161,6 +179,8 @@ menu (in Logic, the menu in the plugin window's header).
   sine sweep.
 - **Position shift:** off must match v1 exactly, equal positions must be flat, a click
   must come out on the same sample it went in, and switching must not click.
+- **Second pickup:** off must change nothing, the order of the pair must not matter, and
+  every pair must be stable.
 - **Automation:** sweep each parameter quickly under audio. There must be no clicks
   or zipper noise.
 - **Ear test (user):** play the same riff through each target pickup and A/B against

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(PickupSwap VERSION 0.2.0 LANGUAGES C CXX)
+project(PickupSwap VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,6 +51,12 @@ enable_testing()
 add_executable(PickupSwapTests tests/DspTests.cpp)
 target_include_directories(PickupSwapTests PRIVATE Source)
 add_test(NAME PickupSwapDsp COMMAND PickupSwapTests)
+
+# -------------------------------------------------------------- blend test ----
+# Not built by default: offline experiment on simulating two blended pickups.
+#   cmake --build build --config Release --target BlendTest
+add_executable(BlendTest EXCLUDE_FROM_ALL tools/BlendTest.cpp)
+target_include_directories(BlendTest PRIVATE Source)
 
 # ------------------------------------------------------------ GUI snapshot ----
 # Not built by default: renders the plugin window to PNGs for checking the GUI.

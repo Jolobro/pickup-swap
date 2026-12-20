@@ -12,12 +12,35 @@ const juce::Colour kText       { 0xffeceae4 };
 const juce::Colour kDimText    { 0xffa9abb2 };
 const juce::Colour kAccent     { 0xffe0a23c };
 
-constexpr int kMargin = 18, kHeaderHeight = 62, kCardHeight = 258, kArrowWidth = 44, kPositionHeight = 124;
+constexpr int kMargin = 18, kHeaderHeight = 62, kCardHeight = 258, kArrowWidth = 44, kPositionHeight = 124, kSecondHeight = 124;
 
 juce::String toString (std::string_view s) { return juce::String::fromUTF8 (s.data(), (int) s.size()); }
 juce::Font font (float size, bool bold = false)
 {
     return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
+}
+
+void drawPanel (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    const auto bounds = area.toFloat().reduced (0.5f);
+    g.setColour (kPanel);
+    g.fillRoundedRectangle (bounds, 10);
+    g.setColour (kOutline);
+    g.drawRoundedRectangle (bounds, 10, 1);
+}
+
+// Item id = table index + 1. JUCE's ComboBoxAttachment goes by position in
+// the menu instead, which the folders make different from the table index.
+void fillPickupMenu (juce::ComboBox& box)
+{
+    for (const auto& folder : kPickupFolders)
+    {
+        juce::PopupMenu menu;
+        for (int i = 0; i < kNumPickups; ++i)
+            if (kPickups[(size_t) i].type == folder.type)
+                menu.addItem (i + 1, toString (kPickups[(size_t) i].name));
+        box.getRootMenu()->addSubMenu (toString (folder.name), menu);
+    }
 }
 }
 
@@ -30,16 +53,7 @@ PickupCard::PickupCard (juce::AudioProcessorValueTreeState& apvts, const char* p
           repaint();
       })
 {
-    // Item id = table index + 1. JUCE's ComboBoxAttachment goes by position in
-    // the menu instead, which the folders make different from the table index.
-    for (const auto& folder : kPickupFolders)
-    {
-        juce::PopupMenu menu;
-        for (int i = 0; i < kNumPickups; ++i)
-            if (kPickups[(size_t) i].type == folder.type)
-                menu.addItem (i + 1, toString (kPickups[(size_t) i].name));
-        box.getRootMenu()->addSubMenu (toString (folder.name), menu);
-    }
+    fillPickupMenu (box);
 
     box.setTitle (heading);
     box.onChange = [this]
@@ -61,11 +75,7 @@ juce::Rectangle<int> PickupCard::artArea() const
 
 void PickupCard::paint (juce::Graphics& g)
 {
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (kPanel);
-    g.fillRoundedRectangle (bounds, 10);
-    g.setColour (kOutline);
-    g.drawRoundedRectangle (bounds, 10, 1);
+    drawPanel (g, getLocalBounds());
 
     g.setColour (kAccent);
     g.setFont (font (13, true));
@@ -167,11 +177,7 @@ void PositionPanel::showState()
 
 void PositionPanel::paint (juce::Graphics& g)
 {
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (kPanel);
-    g.fillRoundedRectangle (bounds, 10);
-    g.setColour (kOutline);
-    g.drawRoundedRectangle (bounds, 10, 1);
+    drawPanel (g, getLocalBounds());
 
     g.setColour (kDimText);
     g.setFont (font (12));
@@ -189,12 +195,87 @@ void PositionPanel::resized()
     to.setBounds (area.removeFromRight (width));
 }
 
+// ---------------------------------------------------------- second pickup ---
+SecondPickupPanel::SecondPickupPanel (juce::AudioProcessorValueTreeState& apvts)
+    : state (apvts),
+      position (apvts, ParamID::secondPos, "Second pickup is at"),
+      toggleAttachment (apvts, ParamID::secondOn, toggle),
+      boxAttachment (*apvts.getParameter (ParamID::second), [this] (float index)
+      {
+          box.setSelectedId (juce::roundToInt (index) + 1, juce::dontSendNotification);
+      })
+{
+    addAndMakeVisible (toggle);
+    addAndMakeVisible (box);
+    addAndMakeVisible (position);
+
+    fillPickupMenu (box);
+    box.setTitle ("SECOND PICKUP");
+    box.onChange = [this]
+    {
+        if (const int id = box.getSelectedId(); id > 0)
+            boxAttachment.setValueAsCompleteGesture ((float) (id - 1));
+    };
+    boxAttachment.sendInitialUpdate();
+
+    for (const char* id : { ParamID::secondOn, ParamID::second, ParamID::secondPos,
+                            ParamID::target, ParamID::targetPos, ParamID::posShift })
+        watched.push_back (std::make_unique<juce::ParameterAttachment> (*apvts.getParameter (id),
+                                                                        [this] (float) { showState(); }));
+    showState();
+}
+
+void SecondPickupPanel::showState()
+{
+    auto value = [this] (const char* id)
+    {
+        const auto* p = state.getParameter (id);
+        return (double) p->convertFrom0to1 (p->getValue());
+    };
+    const bool on = value (ParamID::secondOn) > 0.5, shifting = value (ParamID::posShift) > 0.5;
+
+    box.setEnabled (on);
+    box.setAlpha (on ? 1.0f : 0.4f);
+    position.setEnabled (on && shifting);
+    position.setAlpha (on && shifting ? 1.0f : 0.4f);
+
+    summary = {};
+    if (on)
+    {
+        const auto both = combine (kPickups[(size_t) juce::roundToInt (value (ParamID::target))], value (ParamID::targetPos),
+                                   kPickups[(size_t) juce::roundToInt (value (ParamID::second))], value (ParamID::secondPos));
+        summary = "Together: " + juce::String (both.f0Hz / 1000.0, 1) + " kHz peak, "
+                + (shifting ? "at " + juce::String (both.position, 1) + " %"
+                            : juce::String ("turn on Position shift to place them"));
+    }
+    repaint();
+}
+
+void SecondPickupPanel::paint (juce::Graphics& g)
+{
+    drawPanel (g, getLocalBounds());
+    g.setColour (kDimText);
+    g.setFont (font (12));
+    g.drawText (summary, getLocalBounds().removeFromTop (36).reduced (14, 0), juce::Justification::centredRight);
+}
+
+void SecondPickupPanel::resized()
+{
+    auto area = getLocalBounds().reduced (14, 0);
+    toggle.setBounds (area.removeFromTop (36).removeFromLeft (190).withSizeKeepingCentre (190, 26));
+
+    const int width = (getWidth() - kArrowWidth) / 2 - 28;  // lines up with the panel above
+    position.setBounds (area.removeFromRight (width));
+    box.setBounds (area.removeFromLeft (width).withTrimmedTop (22).removeFromTop (30));
+}
+
 // ----------------------------------------------------------------- editor ---
 PickupSwapEditor::PickupSwapEditor (PickupSwapProcessor& p)
     : AudioProcessorEditor (p),
       sourceCard (p.apvts, ParamID::source, "YOUR GUITAR"),
       targetCard (p.apvts, ParamID::target, "SOUNDS LIKE"),
-      positionPanel (p.apvts)
+      positionPanel (p.apvts),
+      secondPanel (p.apvts)
 {
     look.setColour (juce::ComboBox::backgroundColourId, kBackground);
     look.setColour (juce::ComboBox::outlineColourId, kOutline);
@@ -224,6 +305,7 @@ PickupSwapEditor::PickupSwapEditor (PickupSwapProcessor& p)
     addAndMakeVisible (sourceCard);
     addAndMakeVisible (targetCard);
     addAndMakeVisible (positionPanel);
+    addAndMakeVisible (secondPanel);
 
     struct KnobInfo { const char* id; const char* name; const char* suffix; };
     const KnobInfo infos[] = {
@@ -252,7 +334,7 @@ PickupSwapEditor::PickupSwapEditor (PickupSwapProcessor& p)
             p.apvts, infos[i].id, k.slider);
     }
 
-    setSize (740, 468 + 12 + kPositionHeight);
+    setSize (740, 468 + 12 + kPositionHeight + 12 + kSecondHeight);
 }
 
 PickupSwapEditor::~PickupSwapEditor()
@@ -287,6 +369,9 @@ void PickupSwapEditor::resized()
 
     area.removeFromTop (12);
     positionPanel.setBounds (area.removeFromTop (kPositionHeight));
+
+    area.removeFromTop (12);
+    secondPanel.setBounds (area.removeFromTop (kSecondHeight));
 
     area.removeFromTop (12);
     area.removeFromBottom (10);

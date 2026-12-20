@@ -68,6 +68,31 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PositionPanel)
 };
 
+// An optional second pickup, switched on together with the target, as on a
+// guitar's in-between switch positions.
+class SecondPickupPanel final : public juce::Component
+{
+public:
+    explicit SecondPickupPanel (juce::AudioProcessorValueTreeState&);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void showState();
+
+    juce::AudioProcessorValueTreeState& state;
+    juce::ToggleButton toggle { "Add a second pickup" };
+    juce::ComboBox box;
+    PositionPicker position;
+    juce::String summary;
+    juce::AudioProcessorValueTreeState::ButtonAttachment toggleAttachment;
+    juce::ParameterAttachment boxAttachment;
+    std::vector<std::unique_ptr<juce::ParameterAttachment>> watched;  // everything the summary depends on
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SecondPickupPanel)
+};
+
 class PickupSwapEditor final : public juce::AudioProcessorEditor
 {
 public:
@@ -88,6 +113,7 @@ private:
     juce::LookAndFeel_V4 look;
     PickupCard sourceCard, targetCard;
     PositionPanel positionPanel;
+    SecondPickupPanel secondPanel;
     std::array<Knob, 6> knobs;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PickupSwapEditor)

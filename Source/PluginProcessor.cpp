@@ -31,6 +31,9 @@ PickupSwapProcessor::PickupSwapProcessor()
     pPosShift   = apvts.getRawParameterValue (ParamID::posShift);
     pSourcePos  = apvts.getRawParameterValue (ParamID::sourcePos);
     pTargetPos  = apvts.getRawParameterValue (ParamID::targetPos);
+    pSecondOn   = apvts.getRawParameterValue (ParamID::secondOn);
+    pSecond     = apvts.getRawParameterValue (ParamID::second);
+    pSecondPos  = apvts.getRawParameterValue (ParamID::secondPos);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createLayout()
@@ -81,6 +84,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createL
                                                 positionRange, (float) (kBridgePosition * 100.0), positionText),
         std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::targetPos, 2 }, "New position",
                                                 positionRange, (float) (kNeckPosition * 100.0), positionText),
+
+        // Added in v3, also off by default.
+        std::make_unique<AudioParameterBool>   (ParameterID { ParamID::secondOn, 3 }, "Second pickup on", false),
+        std::make_unique<AudioParameterChoice> (ParameterID { ParamID::second, 3 }, "Second pickup", names, kDefaultSecondIndex),
+        std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::secondPos, 3 }, "Second pickup position",
+                                                positionRange, (float) (kMiddlePosition * 100.0), positionText),
     };
 }
 
@@ -98,6 +107,9 @@ SwapSettings PickupSwapProcessor::readSettings() const
     s.positionShift    = pPosShift->load() > 0.5f;
     s.sourcePosition   = pSourcePos->load() / 100.0;
     s.targetPosition   = pTargetPos->load() / 100.0;
+    s.secondPickup     = pSecondOn->load() > 0.5f;
+    s.secondIndex      = juce::roundToInt (pSecond->load());
+    s.secondPosition   = pSecondPos->load() / 100.0;
     return s;
 }
 

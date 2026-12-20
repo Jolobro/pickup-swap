@@ -236,6 +236,9 @@ void testAutomation()
         { "position shift on/off (every 50 ms)", [] (SwapSettings& s, double ph) { s.positionShift = (int) (ph * 20) % 2 == 0; } },
         { "current position", [] (SwapSettings& s, double ph) { s.positionShift = true; s.sourcePosition = 0.16 + 0.12 * std::sin (2 * kPi * 10 * ph); } },
         { "new position",     [] (SwapSettings& s, double ph) { s.positionShift = true; s.targetPosition = 0.16 + 0.12 * std::sin (2 * kPi * 10 * ph); } },
+        { "second pickup on/off (every 50 ms)", [] (SwapSettings& s, double ph) { s.positionShift = true; s.secondPickup = (int) (ph * 20) % 2 == 0; } },
+        { "second pickup (switch every 10 ms)", [] (SwapSettings& s, double ph) { s.secondPickup = true; s.secondIndex = (int) (ph * 100) % kNumPickups; } },
+        { "second position",  [] (SwapSettings& s, double ph) { s.positionShift = s.secondPickup = true; s.secondPosition = 0.16 + 0.12 * std::sin (2 * kPi * 10 * ph); } },
         { "output",         [] (SwapSettings& s, double ph) { s.outputDb = 12.0 * std::sin (2 * kPi * 10 * ph); } },
     };
 
@@ -479,6 +482,81 @@ void testPositionShift()
 }
 
 // ---------------------------------------------------------------------------
+void testSecondPickup()
+{
+    std::printf ("Second pickup: off changes nothing, right combination, order does not matter, stable\n");
+
+    auto run = [] (const SwapSettings& s, double fs)
+    {
+        PickupSwapEngine e;
+        e.prepare (fs);
+        e.setSettings (s);
+        e.reset();
+        auto buf = noise ((int) fs / 4);
+        std::fill (buf.begin() + (long) buf.size() / 2, buf.end(), 0.0f);
+        float* chans[] = { buf.data() };
+        e.process (chans, 1, (int) buf.size());
+        return buf;
+    };
+
+    // While it is off, its other settings must not matter.
+    const SwapSettings plain { .positionShift = true };
+    auto unused = plain;
+    unused.secondIndex = pickupIndex ("lipstick");
+    unused.secondPosition = kMaxPosition;
+    check (run (plain, 48000.0) == run (unused, 48000.0), "settings leak through while off");
+
+    // Two of the same pickup in one spot: same level, Q and place, peak up by sqrt 2.
+    for (const auto& p : kPickups)
+    {
+        const auto c = combine (p, 0.1, p, 0.1);
+        check (std::fabs (c.f0Hz / p.f0Hz - std::sqrt (2.0)) < 1.0e-9 && std::fabs (c.q - p.q) < 1.0e-9
+                   && std::fabs (c.levelDb - p.levelDb) < 1.0e-9 && std::fabs (c.position - 0.1) < 1.0e-9,
+               "doubling " + std::string (p.id));
+    }
+
+    // Red Lace at the bridge with Silver in the middle.
+    const int red = pickupIndex ("lace_red"), silver = pickupIndex ("lace_silver");
+    const auto both = combine (kPickups[(size_t) red], kBridgePosition, kPickups[(size_t) silver], kMiddlePosition);
+    std::printf ("  Red bridge + Silver middle: %.0f Hz, Q %.2f, %.1f dB, at %.1f%%\n",
+                 both.f0Hz, both.q, both.levelDb, both.position * 100.0);
+    check (std::fabs (both.f0Hz - 3524.6) < 1.0 && std::fabs (both.position - 0.125) < 0.001, "Red + Silver");
+
+    double worst = 0.0;
+    for (double fs : kSampleRates)
+        for (int a = 0; a < kNumPickups; ++a)
+            for (int b = 0; b < kNumPickups; ++b)
+            {
+                SwapSettings s { .targetIndex = a, .positionShift = true, .targetPosition = kBridgePosition,
+                                 .secondPickup = true, .secondIndex = b, .secondPosition = kNeckPosition };
+                const SwapSettings swapped { .targetIndex = b, .positionShift = true, .targetPosition = kNeckPosition,
+                                             .secondPickup = true, .secondIndex = a, .secondPosition = kBridgePosition };
+                const auto r = resolve (s, fs), r2 = resolve (swapped, fs);
+                check (std::fabs (r.target.f0Hz - r2.target.f0Hz) < 1.0e-6 && std::fabs (r.target.q - r2.target.q) < 1.0e-9
+                           && std::fabs (r.wetGainDb - r2.wetGainDb) < 1.0e-9
+                           && std::fabs (r.targetPosition - r2.targetPosition) < 1.0e-9,
+                       "order matters for " + name (a) + " + " + name (b));
+                check (r.targetPosition > kBridgePosition && r.targetPosition < kNeckPosition, "position not in between");
+
+                const auto c = designSwap (r.source, r.target, fs);
+                for (double f : logSweep (20.0, 10000.0, 100))
+                    worst = std::fmax (worst, std::fabs (db (digitalMagnitude (c, f, fs))
+                                                         - db (analogSwapMagnitude (r.source, r.target, f))));
+
+                // The highest peak the controls can reach.
+                s.resonanceTrimOct = 1.0;
+                s.qTrim = 2.0;
+                s.cablePf = 300.0;
+                bool ok = true;
+                for (float y : run (s, fs))
+                    ok = ok && std::isfinite (y) && std::fpclassify (y) != FP_SUBNORMAL && std::fabs (y) < 1000.0f;
+                check (ok, "unstable: " + name (a) + " + " + name (b));
+            }
+    std::printf ("  worst response error %.3f dB below 10 kHz\n", worst);
+    check (worst <= 0.5, "response error " + std::to_string (worst) + " dB");
+}
+
+// ---------------------------------------------------------------------------
 void testTables()
 {
     std::printf ("Tables: pickups are well formed\n");
@@ -500,6 +578,7 @@ int main()
     testResponse();
     testStability();
     testPositionShift();
+    testSecondPickup();
     testAutomation();
 
     if (failures == 0)

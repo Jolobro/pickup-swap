@@ -64,26 +64,30 @@ int main (int argc, char* argv[])
     {
         PickupSwapProcessor p;
         const bool menusOk = checkPickupMenu (p, ParamID::source, "YOUR GUITAR")
-                          && checkPickupMenu (p, ParamID::target, "SOUNDS LIKE");
+                          && checkPickupMenu (p, ParamID::target, "SOUNDS LIKE")
+                          && checkPickupMenu (p, ParamID::second, "SECOND PICKUP");
         std::printf ("Pickup menus: %s\n", menusOk ? "ok" : "FAIL");
         ok = menusOk;
     }
 
     {
-        // A v1 session has no position parameters: loading one must switch the shift off.
+        // A v1 session has no position or second-pickup parameters: loading one must switch both off.
         PickupSwapProcessor old, p;
         auto state = old.apvts.copyState();
-        for (const char* id : { ParamID::posShift, ParamID::sourcePos, ParamID::targetPos })
+        for (const char* id : { ParamID::posShift, ParamID::sourcePos, ParamID::targetPos,
+                                ParamID::secondOn, ParamID::second, ParamID::secondPos })
             state.removeChild (state.getChildWithProperty ("id", id), nullptr);
         juce::MemoryBlock data;
         juce::AudioProcessor::copyXmlToBinary (*state.createXml(), data);
 
         auto* shift = p.apvts.getParameter (ParamID::posShift);
         shift->setValueNotifyingHost (1.0f);
-        const bool wasOn = shift->getValue() > 0.5f;
+        auto* second = p.apvts.getParameter (ParamID::secondOn);
+        second->setValueNotifyingHost (1.0f);
+        const bool wasOn = shift->getValue() > 0.5f && second->getValue() > 0.5f;
         p.setStateInformation (data.getData(), (int) data.getSize());
-        const bool v1Ok = wasOn && state.getNumChildren() == 8 && shift->getValue() < 0.5f;
-        std::printf ("v1 session loads with position shift off: %s\n", v1Ok ? "ok" : "FAIL");
+        const bool v1Ok = wasOn && state.getNumChildren() == 8 && shift->getValue() < 0.5f && second->getValue() < 0.5f;
+        std::printf ("v1 session loads with position shift and second pickup off: %s\n", v1Ok ? "ok" : "FAIL");
         ok = ok && v1Ok;
 
         shift->setValueNotifyingHost (1.0f);
@@ -93,6 +97,23 @@ int main (int argc, char* argv[])
         const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
         ok = writePng (editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f),
                        folder.getChildFile ("editor-position-on.png")) && ok;
+    }
+
+    {
+        // Red Lace at the bridge plus Silver in the middle.
+        PickupSwapProcessor p;
+        auto set = [&p] (const char* id, double v)
+        {
+            auto* param = p.apvts.getParameter (id);
+            param->setValueNotifyingHost (param->convertTo0to1 ((float) v));
+        };
+        set (ParamID::target, pickupswap::pickupIndex ("lace_red"));
+        set (ParamID::posShift, 1);
+        set (ParamID::targetPos, pickupswap::kBridgePosition * 100.0);
+        set (ParamID::secondOn, 1);
+        const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+        ok = writePng (editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f),
+                       folder.getChildFile ("editor-second-pickup.png")) && ok;
     }
 
     PickupSwapProcessor processor;
