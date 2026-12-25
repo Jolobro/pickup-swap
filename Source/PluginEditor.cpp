@@ -356,6 +356,8 @@ BodyPicker::BodyPicker (juce::AudioProcessorValueTreeState& apvts, const char* p
         b.setTitle (heading + " " + b.getButtonText());
         b.setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0)
                              | (i + 1 < buttons.size() ? juce::Button::ConnectedOnRight : 0));
+        // On release, a click would be lost whenever the mouse had already left the button.
+        b.setTriggeredOnMouseDown (true);
         b.onClick = [this, i] { attachment.setValueAsCompleteGesture ((float) i); };
         addAndMakeVisible (b);
     }
@@ -394,8 +396,13 @@ BodyPanel::BodyPanel (juce::AudioProcessorValueTreeState& apvts)
 
 void BodyPanel::showState()
 {
-    const bool on = juce::roundToInt (state.getRawParameterValue (ParamID::sourceBody)->load())
-                 != juce::roundToInt (state.getRawParameterValue (ParamID::body)->load());
+    // Not getRawParameterValue(): while a change is being announced, that still has the old value.
+    auto value = [this] (const char* id)
+    {
+        const auto* p = state.getParameter (id);
+        return juce::roundToInt (p->convertFrom0to1 (p->getValue()));
+    };
+    const bool on = value (ParamID::sourceBody) != value (ParamID::body);
     for (juce::Component* c : { (juce::Component*) &strength, (juce::Component*) &strengthLabel })
     {
         c->setEnabled (on);

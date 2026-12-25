@@ -21,13 +21,14 @@ bool writePng (const juce::Image& image, const juce::File& file)
     return out.openedOk() && juce::PNGImageFormat().writeImageToStream (image, out);
 }
 
-juce::ComboBox* findBox (juce::Component& parent, const juce::String& title)
+template <typename Type>
+Type* find (juce::Component& parent, const juce::String& title)
 {
     for (auto* child : parent.getChildren())
     {
-        if (auto* box = dynamic_cast<juce::ComboBox*> (child); box != nullptr && box->getTitle() == title)
-            return box;
-        if (auto* found = findBox (*child, title))
+        if (auto* match = dynamic_cast<Type*> (child); match != nullptr && match->getTitle() == title)
+            return match;
+        if (auto* found = find<Type> (*child, title))
             return found;
     }
     return nullptr;
@@ -37,7 +38,7 @@ juce::ComboBox* findBox (juce::Component& parent, const juce::String& title)
 bool checkPickupMenu (PickupSwapProcessor& processor, const char* paramID, const juce::String& title)
 {
     const std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
-    auto* box = findBox (*editor, title);
+    auto* box = find<juce::ComboBox> (*editor, title);
     auto* param = processor.apvts.getParameter (paramID);
     const auto inMenu = std::count_if (pickupswap::kPickups.begin(), pickupswap::kPickups.end(),
                                        [] (const auto& p) { return ! p.retired; });
@@ -62,18 +63,6 @@ bool checkPickupMenu (PickupSwapProcessor& processor, const char* paramID, const
     return true;
 }
 
-juce::Button* findButton (juce::Component& parent, const juce::String& title)
-{
-    for (auto* child : parent.getChildren())
-    {
-        if (auto* button = dynamic_cast<juce::Button*> (child); button != nullptr && button->getTitle() == title)
-            return button;
-        if (auto* found = findButton (*child, title))
-            return found;
-    }
-    return nullptr;
-}
-
 // Exactly the chosen body's button is lit, and clicking a button chooses its body.
 bool checkBodyButtons (const char* paramID, const juce::String& heading)
 {
@@ -83,7 +72,7 @@ bool checkBodyButtons (const char* paramID, const juce::String& heading)
     auto button = [&] (int i)
     {
         const auto name = pickupswap::kBodies[(size_t) i].name;
-        return findButton (*editor, heading + " " + juce::String (name.data(), name.size()));
+        return find<juce::Button> (*editor, heading + " " + juce::String (name.data(), name.size()));
     };
     for (int chosen = pickupswap::kNumBodies - 1; chosen >= 0; --chosen)
     {
@@ -97,6 +86,60 @@ bool checkBodyButtons (const char* paramID, const juce::String& heading)
                 return false;
     }
     return true;
+}
+
+// Clicks a button. For a mouse JUCE asks the system where the pointer is as soon as it moves, and here
+// that is never on the button: slipping is a click that has left the button before it is released.
+void clickMouse (juce::Component& button, bool slip)
+{
+    const auto source = juce::Desktop::getInstance().getMainMouseSource();
+    const auto now = juce::Time::getCurrentTime();
+    const auto spot = button.getLocalBounds().toFloat().getCentre();
+    const juce::MouseEvent event (source, spot, juce::ModifierKeys::leftButtonModifier, juce::MouseInputSource::defaultPressure,
+                                  juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                  juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
+                                  &button, &button, now, spot, now, 1, slip);
+    button.mouseDown (event);
+    if (slip)
+        button.mouseDrag (event);
+    button.mouseUp (event);
+}
+
+// Goes from every pair of bodies to every other with the mouse. Every click must arrive, also when
+// the mouse slips off the button before it is released, and the strength slider must be on exactly
+// when the two bodies differ.
+bool checkBodyClicks (bool slip)
+{
+    using namespace pickupswap;
+    PickupSwapProcessor p;
+    const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    auto* strength = find<juce::Slider> (*editor, "Body strength");
+    int missed = 0, wrongSlider = 0, clicks = 0;
+    auto choose = [&] (const char* paramID, const juce::String& heading, int i)
+    {
+        const auto name = kBodies[(size_t) i].name;
+        auto* button = find<juce::Button> (*editor, heading + " " + juce::String (name.data(), name.size()));
+        clickMouse (*button, slip);
+
+        auto value = [&p] (const char* id)
+        {
+            auto* param = p.apvts.getParameter (id);
+            return juce::roundToInt (param->convertFrom0to1 (param->getValue()));
+        };
+        ++clicks;
+        missed += value (paramID) != i || ! button->getToggleState();
+        wrongSlider += strength->isEnabled() != (value (ParamID::sourceBody) != value (ParamID::body));
+    };
+    for (int step = 1; step < kNumBodies; ++step)
+        for (int i = 0; i < kNumBodies * kNumBodies; ++i)
+        {
+            choose (ParamID::sourceBody, "Your body is", (i * step + i / kNumBodies) % kNumBodies);
+            choose (ParamID::body, "Make it", i % kNumBodies);
+        }
+    const bool ok = missed == 0 && wrongSlider == 0;
+    std::printf ("Body clicks%s: %d of %d missed, strength slider wrong after %d: %s\n",
+                 slip ? ", mouse slipping" : "", missed, clicks, wrongSlider, ok ? "ok" : "FAIL");
+    return ok;
 }
 
 // JUCE's own dispatch loop can only run once per process, so use the system's.
@@ -123,7 +166,7 @@ bool snapshotPickupMenu (const juce::File& folder)
     const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
     editor->addToDesktop (0);
     editor->setVisible (true);
-    auto* box = findBox (*editor, "SOUNDS LIKE");
+    auto* box = find<juce::ComboBox> (*editor, "SOUNDS LIKE");
     auto& desktop = juce::Desktop::getInstance();
     // The open windows, front one last. On Windows a menu's shadow is four more windows, which are empty.
     auto windows = [&desktop]
@@ -221,6 +264,8 @@ int main (int argc, char* argv[])
         const bool bodyOk = checkBodyButtons (ParamID::sourceBody, "Your body is") && checkBodyButtons (ParamID::body, "Make it");
         std::printf ("Body buttons: %s\n", bodyOk ? "ok" : "FAIL");
         ok = ok && bodyOk;
+        ok = checkBodyClicks (false) && ok;
+        ok = checkBodyClicks (true) && ok;
     }
 
     ok = snapshotPickupMenu (folder) && ok;
