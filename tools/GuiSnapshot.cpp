@@ -125,7 +125,15 @@ bool snapshotPickupMenu (const juce::File& folder)
     editor->setVisible (true);
     auto* box = findBox (*editor, "SOUNDS LIKE");
     auto& desktop = juce::Desktop::getInstance();
-    auto topWindow = [&desktop] { return desktop.getComponent (desktop.getNumComponents() - 1); };
+    // The open windows, front one last. On Windows a menu's shadow is four more windows, which are empty.
+    auto windows = [&desktop]
+    {
+        std::vector<juce::Component*> list;
+        for (int i = 0; i < desktop.getNumComponents(); ++i)
+            if (auto* c = desktop.getComponent (i); c->getNumChildComponents() > 0)
+                list.push_back (c);
+        return list;
+    };
     bool ok = true;
 
     for (int f = 0; f < (int) kPickupFolders.size(); ++f)
@@ -141,18 +149,23 @@ bool snapshotPickupMenu (const juce::File& folder)
         auto* param = p.apvts.getParameter (ParamID::target);
         param->setValueNotifyingHost (param->convertTo0to1 ((float) last));
 
-        const int before = desktop.getNumComponents();
+        const auto before = windows().size();
         box->showPopup();
-        auto* root = topWindow();
-        ok = ok && desktop.getNumComponents() == before + 1;
-        if (! ok)
+        auto* root = windows().back();
+        if (windows().size() != before + 1)
+        {
+            std::printf ("Folder %d: the menu did not open: FAIL\n", f);
             return false;
+        }
         for (int i = 0; i <= f; ++i)
             root->keyPressed (juce::KeyPress (juce::KeyPress::downKey));
         root->keyPressed (juce::KeyPress (juce::KeyPress::rightKey));
-        auto* sub = topWindow();
+        auto* sub = windows().back();
         if (sub == root)
+        {
+            std::printf ("Folder %d: the folder did not open: FAIL\n", f);
             return false;
+        }
         // The folder opens on the current pickup, its last: one step down wraps to the first.
         sub->keyPressed (juce::KeyPress (juce::KeyPress::downKey));
 
