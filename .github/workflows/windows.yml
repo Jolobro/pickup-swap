@@ -49,12 +49,12 @@ jobs:
             build/PickupSwap_artefacts/Release/Standalone/Pickup Swap.exe
           if-no-files-found: error
 
-      # Last, and allowed to fail: the runner's small screen can be too low for the biggest menus.
+      # Checks the menus and buttons too. Last, so the plugin is kept even if this fails.
       - name: Pictures of the GUI
-        continue-on-error: true
         run: build/GuiSnapshot_artefacts/Release/GuiSnapshot.exe snapshots
 
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: GUI pictures
           path: snapshots
