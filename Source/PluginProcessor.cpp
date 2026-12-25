@@ -12,6 +12,14 @@ namespace
             names.add (juce::String (p.name.data(), p.name.size()));
         return names;
     }
+
+    juce::StringArray bodyNames()
+    {
+        juce::StringArray names;
+        for (const auto& b : kBodies)
+            names.add (juce::String (b.name.data(), b.name.size()));
+        return names;
+    }
 }
 
 PickupSwapProcessor::PickupSwapProcessor()
@@ -34,6 +42,9 @@ PickupSwapProcessor::PickupSwapProcessor()
     pSecondOn   = apvts.getRawParameterValue (ParamID::secondOn);
     pSecond     = apvts.getRawParameterValue (ParamID::second);
     pSecondPos  = apvts.getRawParameterValue (ParamID::secondPos);
+    pBody       = apvts.getRawParameterValue (ParamID::body);
+    pBodyAmount = apvts.getRawParameterValue (ParamID::bodyAmount);
+    pSourceBody = apvts.getRawParameterValue (ParamID::sourceBody);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createLayout()
@@ -90,6 +101,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createL
         std::make_unique<AudioParameterChoice> (ParameterID { ParamID::second, 3 }, "Second pickup", names, kDefaultSecondIndex),
         std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::secondPos, 3 }, "Second pickup position",
                                                 positionRange, (float) (kMiddlePosition * 100.0), positionText),
+
+        // Added in v4. Off by default: both bodies are solid.
+        std::make_unique<AudioParameterChoice> (ParameterID { ParamID::body, 4 }, "Body", bodyNames(), 0),
+        std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::bodyAmount, 4 }, "Body strength",
+                                                NormalisableRange<float> (0.0f, (float) (kMaxBodyStrength * 100.0)), 100.0f, percent),
+        std::make_unique<AudioParameterChoice> (ParameterID { ParamID::sourceBody, 5 }, "Your body", bodyNames(), 0),
     };
 }
 
@@ -110,6 +127,9 @@ SwapSettings PickupSwapProcessor::readSettings() const
     s.secondPickup     = pSecondOn->load() > 0.5f;
     s.secondIndex      = juce::roundToInt (pSecond->load());
     s.secondPosition   = pSecondPos->load() / 100.0;
+    s.bodyIndex        = juce::roundToInt (pBody->load());
+    s.bodyStrength     = pBodyAmount->load() / 100.0;
+    s.sourceBodyIndex  = juce::roundToInt (pSourceBody->load());
     return s;
 }
 

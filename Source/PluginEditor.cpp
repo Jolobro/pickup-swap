@@ -12,7 +12,8 @@ const juce::Colour kText       { 0xffeceae4 };
 const juce::Colour kDimText    { 0xffa9abb2 };
 const juce::Colour kAccent     { 0xffe0a23c };
 
-constexpr int kMargin = 18, kHeaderHeight = 62, kCardHeight = 258, kArrowWidth = 44, kPositionHeight = 124, kSecondHeight = 124;
+constexpr int kMargin = 18, kHeaderHeight = 52, kCardHeight = 258, kArrowWidth = 44, kPositionHeight = 116, kSecondHeight = 116,
+              kBodyHeight = 80, kKnobsHeight = 126, kGap = 12;
 
 juce::String toString (std::string_view s) { return juce::String::fromUTF8 (s.data(), (int) s.size()); }
 juce::Font font (float size, bool bold = false)
@@ -29,18 +30,79 @@ void drawPanel (juce::Graphics& g, juce::Rectangle<int> area)
     g.drawRoundedRectangle (bounds, 10, 1);
 }
 
+// One pickup in the menu: its picture next to its name.
+class PickupMenuItem final : public juce::PopupMenu::CustomComponent
+{
+public:
+    explicit PickupMenuItem (int pickupIndex) : index (pickupIndex) {}
+
+    void getIdealSize (int& width, int& height) override
+    {
+        width = 262;
+        height = 66;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const bool highlighted = isItemHighlighted();
+        const bool chosen = getItem() != nullptr && getItem()->isTicked;
+        auto area = getLocalBounds().reduced (3, 2);
+
+        // The highlight is an outline, not a fill, so the picture keeps its colours.
+        const auto frame = area.toFloat().reduced (1);
+        g.setColour (highlighted ? kOutline : kBackground);
+        g.fillRoundedRectangle (frame, 6);
+        if (highlighted || chosen)
+        {
+            g.setColour (kAccent);
+            g.drawRoundedRectangle (frame, 6, highlighted ? 2.0f : 1.0f);
+        }
+
+        drawPickup (g, area.removeFromLeft (106).reduced (8, 5).toFloat(), index);
+
+        g.setColour (chosen ? kAccent : kText);
+        g.setFont (font (14, chosen));
+        g.drawFittedText (toString (kPickups[(size_t) index].name), area.withTrimmedRight (8),
+                          juce::Justification::centredLeft, 2, 1.0f);
+    }
+
+private:
+    int index;
+};
+
 // Item id = table index + 1. JUCE's ComboBoxAttachment goes by position in
 // the menu instead, which the folders make different from the table index.
 void fillPickupMenu (juce::ComboBox& box)
 {
     for (const auto& folder : kPickupFolders)
     {
+        const auto count = std::count_if (kPickups.begin(), kPickups.end(),
+                                          [&folder] (const auto& p) { return p.type == folder.type && ! p.retired; });
+        const auto perColumn = count > 6 ? (count + 1) / 2 : count;  // keeps big folders on the screen
+
         juce::PopupMenu menu;
-        for (int i = 0; i < kNumPickups; ++i)
-            if (kPickups[(size_t) i].type == folder.type)
-                menu.addItem (i + 1, toString (kPickups[(size_t) i].name));
+        for (int i = 0, added = 0; i < kNumPickups; ++i)
+        {
+            const auto& pickup = kPickups[(size_t) i];
+            if (pickup.type != folder.type || pickup.retired)
+                continue;
+            if (added > 0 && added % perColumn == 0)
+                menu.addColumnBreak();
+            menu.addCustomItem (i + 1, std::make_unique<PickupMenuItem> (i), nullptr, toString (pickup.name));
+            ++added;
+        }
         box.getRootMenu()->addSubMenu (toString (folder.name), menu);
     }
+}
+
+// A retired pickup isn't in the menu, but an old session can still use one: show its name.
+void showPickup (juce::ComboBox& box, int index)
+{
+    const auto& pickup = kPickups[(size_t) index];
+    if (pickup.retired)
+        box.setText (toString (pickup.name), juce::dontSendNotification);
+    else
+        box.setSelectedId (index + 1, juce::dontSendNotification);
 }
 }
 
@@ -49,7 +111,8 @@ PickupCard::PickupCard (juce::AudioProcessorValueTreeState& apvts, const char* p
     : heading (h),
       attachment (*apvts.getParameter (paramID), [this] (float index)
       {
-          box.setSelectedId (juce::roundToInt (index) + 1, juce::dontSendNotification);
+          pickup = juce::roundToInt (index);
+          showPickup (box, pickup);
           repaint();
       })
 {
@@ -81,12 +144,11 @@ void PickupCard::paint (juce::Graphics& g)
     g.setFont (font (13, true));
     g.drawText (heading, getLocalBounds().removeFromTop (34), juce::Justification::centred);
 
-    const int index = juce::jmax (0, box.getSelectedId() - 1);
-    drawPickup (g, artArea().toFloat(), index);
+    drawPickup (g, artArea().toFloat(), pickup);
 
     g.setColour (kDimText);
     g.setFont (font (13));
-    g.drawText (toString (kPickups[(size_t) index].usedBy),
+    g.drawText (toString (kPickups[(size_t) pickup].usedBy),
                 getLocalBounds().removeFromBottom (30).reduced (12, 0), juce::Justification::centred);
 }
 
@@ -156,13 +218,19 @@ void PositionPicker::resized()
 PositionPanel::PositionPanel (juce::AudioProcessorValueTreeState& apvts)
     : from (apvts, ParamID::sourcePos, "Your pickup is at"),
       to (apvts, ParamID::targetPos, "Move it to"),
-      attachment (apvts, ParamID::posShift, toggle)
+      attachment (apvts, ParamID::posShift, toggle),
+      sourceAttachment (*apvts.getParameter (ParamID::source), [this] (float index)
+      {
+          playingBass = isBass (kPickups[(size_t) juce::roundToInt (index)]);
+          repaint();
+      })
 {
     addAndMakeVisible (toggle);
     addAndMakeVisible (from);
     addAndMakeVisible (to);
     toggle.onStateChange = [this] { showState(); };
     showState();
+    sourceAttachment.sendInitialUpdate();
 }
 
 void PositionPanel::showState()
@@ -181,7 +249,7 @@ void PositionPanel::paint (juce::Graphics& g)
 
     g.setColour (kDimText);
     g.setFont (font (12));
-    g.drawText ("% of string length from the bridge", getLocalBounds().removeFromTop (36).reduced (14, 0),
+    g.drawText (juce::String (playingBass ? "Bass strings, " : "Guitar strings, ") + "% of string length from the bridge", getLocalBounds().removeFromTop (36).reduced (14, 0),
                 juce::Justification::centredRight);
 }
 
@@ -202,7 +270,7 @@ SecondPickupPanel::SecondPickupPanel (juce::AudioProcessorValueTreeState& apvts)
       toggleAttachment (apvts, ParamID::secondOn, toggle),
       boxAttachment (*apvts.getParameter (ParamID::second), [this] (float index)
       {
-          box.setSelectedId (juce::roundToInt (index) + 1, juce::dontSendNotification);
+          showPickup (box, juce::roundToInt (index));
       })
 {
     addAndMakeVisible (toggle);
@@ -269,13 +337,94 @@ void SecondPickupPanel::resized()
     box.setBounds (area.removeFromLeft (width).withTrimmedTop (22).removeFromTop (30));
 }
 
+// ------------------------------------------------------------------- body ---
+BodyPicker::BodyPicker (juce::AudioProcessorValueTreeState& apvts, const char* paramID, const juce::String& heading)
+    : attachment (*apvts.getParameter (paramID), [this] (float index)
+      {
+          for (size_t i = 0; i < buttons.size(); ++i)
+              buttons[i].setToggleState ((int) i == juce::roundToInt (index), juce::dontSendNotification);
+      })
+{
+    addAndMakeVisible (label);
+    label.setText (heading, juce::dontSendNotification);
+    label.setFont (font (13));
+
+    for (size_t i = 0; i < buttons.size(); ++i)
+    {
+        auto& b = buttons[i];
+        b.setButtonText (toString (kBodies[i].name));
+        b.setTitle (heading + " " + b.getButtonText());
+        b.setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0)
+                             | (i + 1 < buttons.size() ? juce::Button::ConnectedOnRight : 0));
+        b.onClick = [this, i] { attachment.setValueAsCompleteGesture ((float) i); };
+        addAndMakeVisible (b);
+    }
+    attachment.sendInitialUpdate();
+}
+
+void BodyPicker::resized()
+{
+    auto area = getLocalBounds();
+    label.setBounds (area.removeFromLeft (86));
+    for (auto& b : buttons)
+        b.setBounds (area.removeFromLeft (88));
+}
+
+BodyPanel::BodyPanel (juce::AudioProcessorValueTreeState& apvts)
+    : state (apvts),
+      from (apvts, ParamID::sourceBody, "Your body is"),
+      to (apvts, ParamID::body, "Make it"),
+      strengthAttachment (apvts, ParamID::bodyAmount, strength)
+{
+    addAndMakeVisible (from);
+    addAndMakeVisible (to);
+
+    addAndMakeVisible (strengthLabel);
+    strengthLabel.setText ("Strength", juce::dontSendNotification);
+    strengthLabel.setFont (font (13));
+    addAndMakeVisible (strength);
+    strength.setTitle ("Body strength");
+    strength.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 20);
+    strength.setTextValueSuffix (" %");
+
+    watched[0] = std::make_unique<juce::ParameterAttachment> (*apvts.getParameter (ParamID::sourceBody), [this] (float) { showState(); });
+    watched[1] = std::make_unique<juce::ParameterAttachment> (*apvts.getParameter (ParamID::body), [this] (float) { showState(); });
+    showState();
+}
+
+void BodyPanel::showState()
+{
+    const bool on = juce::roundToInt (state.getRawParameterValue (ParamID::sourceBody)->load())
+                 != juce::roundToInt (state.getRawParameterValue (ParamID::body)->load());
+    for (juce::Component* c : { (juce::Component*) &strength, (juce::Component*) &strengthLabel })
+    {
+        c->setEnabled (on);
+        c->setAlpha (on ? 1.0f : 0.4f);
+    }
+}
+
+void BodyPanel::paint (juce::Graphics& g) { drawPanel (g, getLocalBounds()); }
+
+void BodyPanel::resized()
+{
+    auto area = getLocalBounds().reduced (14, 10);
+    auto pickers = area.removeFromLeft (86 + 88 * kNumBodies);
+    from.setBounds (pickers.removeFromTop (26));
+    to.setBounds (pickers.removeFromBottom (26));
+
+    area.removeFromLeft (22);
+    strengthLabel.setBounds (area.removeFromTop (26));
+    strength.setBounds (area.removeFromBottom (26));
+}
+
 // ----------------------------------------------------------------- editor ---
 PickupSwapEditor::PickupSwapEditor (PickupSwapProcessor& p)
     : AudioProcessorEditor (p),
-      sourceCard (p.apvts, ParamID::source, "YOUR GUITAR"),
+      sourceCard (p.apvts, ParamID::source, "YOUR INSTRUMENT"),
       targetCard (p.apvts, ParamID::target, "SOUNDS LIKE"),
       positionPanel (p.apvts),
-      secondPanel (p.apvts)
+      secondPanel (p.apvts),
+      bodyPanel (p.apvts)
 {
     look.setColour (juce::ComboBox::backgroundColourId, kBackground);
     look.setColour (juce::ComboBox::outlineColourId, kOutline);
@@ -306,6 +455,7 @@ PickupSwapEditor::PickupSwapEditor (PickupSwapProcessor& p)
     addAndMakeVisible (targetCard);
     addAndMakeVisible (positionPanel);
     addAndMakeVisible (secondPanel);
+    addAndMakeVisible (bodyPanel);
 
     struct KnobInfo { const char* id; const char* name; const char* suffix; };
     const KnobInfo infos[] = {
@@ -334,7 +484,14 @@ PickupSwapEditor::PickupSwapEditor (PickupSwapProcessor& p)
             p.apvts, infos[i].id, k.slider);
     }
 
-    setSize (740, 468 + 12 + kPositionHeight + 12 + kSecondHeight);
+    setSize (740, kHeaderHeight + kCardHeight + kPositionHeight + kSecondHeight + kBodyHeight + 4 * kGap + kKnobsHeight + 10);
+
+   #if JUCE_WINDOWS
+    // Windows laptops often enlarge everything to 125 or 150 %, which leaves less room
+    // than the window needs. Shrink it to fit, with some space for the host's title bar.
+    if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        setScaleFactor (juce::jlimit (0.5f, 1.0f, (display->userBounds.getHeight() - 90.0f) / (float) getHeight()));
+   #endif
 }
 
 PickupSwapEditor::~PickupSwapEditor()
@@ -367,13 +524,16 @@ void PickupSwapEditor::resized()
     sourceCard.setBounds (cards.removeFromLeft (cardWidth));
     targetCard.setBounds (cards.removeFromRight (cardWidth));
 
-    area.removeFromTop (12);
+    area.removeFromTop (kGap);
     positionPanel.setBounds (area.removeFromTop (kPositionHeight));
 
-    area.removeFromTop (12);
+    area.removeFromTop (kGap);
     secondPanel.setBounds (area.removeFromTop (kSecondHeight));
 
-    area.removeFromTop (12);
+    area.removeFromTop (kGap);
+    bodyPanel.setBounds (area.removeFromTop (kBodyHeight));
+
+    area.removeFromTop (kGap);
     area.removeFromBottom (10);
     const int knobWidth = area.getWidth() / (int) knobs.size();
     for (auto& k : knobs)

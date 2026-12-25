@@ -112,75 +112,72 @@ void testResponse()
 }
 
 // ---------------------------------------------------------------------------
-void testStability()
+void testStability (double fs)
 {
-    std::printf ("Stability: every pair x trim extremes, 0 dBFS sine sweep, then silence\n");
+    std::printf ("Stability @ %.0f Hz: every pair x trim extremes, 0 dBFS sine sweep, then silence\n", fs);
 
     int runs = 0;
     double worstRatio = 0.0;
 
-    for (double fs : kSampleRates)
+    // 0.25 s exponential sine sweep 20 Hz -> 20 kHz at 0 dBFS, then 0.25 s of silence.
+    const int sweepLen = (int) (0.25 * fs);
+    std::vector<float> input ((size_t) sweepLen * 2, 0.0f);
+    const double f1 = 20.0, f2 = std::fmin (20000.0, 0.45 * fs);
+    const double k = std::log (f2 / f1);
+    for (int i = 0; i < sweepLen; ++i)
     {
-        // 0.25 s exponential sine sweep 20 Hz -> 20 kHz at 0 dBFS, then 0.25 s of silence.
-        const int sweepLen = (int) (0.25 * fs);
-        std::vector<float> input ((size_t) sweepLen * 2, 0.0f);
-        const double f1 = 20.0, f2 = std::fmin (20000.0, 0.45 * fs);
-        const double k = std::log (f2 / f1);
-        for (int i = 0; i < sweepLen; ++i)
-        {
-            const double t = i / fs, T = sweepLen / fs;
-            input[(size_t) i] = (float) std::sin (2.0 * kPi * f1 * T / k * (std::exp (t / T * k) - 1.0));
-        }
-
-        for (int s = 0; s < kNumPickups; ++s)
-            for (int t = 0; t < kNumPickups; ++t)
-                for (double res : { -1.0, 1.0 })
-                    for (double q : { 0.5, 2.0 })
-                        for (double cable : { 300.0, 1500.0 })
-                        {
-                            const SwapSettings settings { .sourceIndex = s, .targetIndex = t,
-                                                          .resonanceTrimOct = res, .qTrim = q, .cablePf = cable,
-                                                          .levelMatch = 1.0, .outputDb = 12.0 };
-
-                            // Bound: steady-state peak gain of the filter x gains, with room for transients.
-                            const auto r = resolve (settings, fs);
-                            const auto c = designSwap (r.source, r.target, fs);
-                            double peak = 0.0;
-                            for (double f : logSweep (20.0, 0.499 * fs, 2000))
-                                peak = std::fmax (peak, digitalMagnitude (c, f, fs));
-                            const double bound = 2.0 * peak * std::pow (10.0, (r.wetGainDb + r.outputDb) / 20.0);
-
-                            PickupSwapEngine engine;
-                            engine.prepare (fs);
-                            engine.setSettings (settings);
-                            engine.reset();
-
-                            auto buf = input;
-                            float* chans[] = { buf.data() };
-                            engine.process (chans, 1, (int) buf.size());
-                            ++runs;
-
-                            double maxAbs = 0.0;
-                            bool bad = false;
-                            for (size_t i = 0; i < buf.size(); ++i)
-                            {
-                                const float y = buf[i];
-                                if (! std::isfinite (y) || std::fpclassify (y) == FP_SUBNORMAL)
-                                    bad = true;
-                                maxAbs = std::fmax (maxAbs, std::fabs (y));
-                            }
-                            worstRatio = std::fmax (worstRatio, maxAbs / bound);
-
-                            if (bad || maxAbs > bound)
-                            {
-                                check (false, name (s) + " -> " + name (t) + " res " + std::to_string (res)
-                                                + " q " + std::to_string (q) + " cable " + std::to_string (cable)
-                                                + " @ " + std::to_string ((int) fs)
-                                                + (bad ? ": NaN/Inf/denormal" : ": output exceeds bound"));
-                                return;
-                            }
-                        }
+        const double t = i / fs, T = sweepLen / fs;
+        input[(size_t) i] = (float) std::sin (2.0 * kPi * f1 * T / k * (std::exp (t / T * k) - 1.0));
     }
+
+    for (int s = 0; s < kNumPickups; ++s)
+        for (int t = 0; t < kNumPickups; ++t)
+            for (double res : { -1.0, 1.0 })
+                for (double q : { 0.5, 2.0 })
+                    for (double cable : { 300.0, 1500.0 })
+                    {
+                        const SwapSettings settings { .sourceIndex = s, .targetIndex = t,
+                                                      .resonanceTrimOct = res, .qTrim = q, .cablePf = cable,
+                                                      .levelMatch = 1.0, .outputDb = 12.0 };
+
+                        // Bound: steady-state peak gain of the filter x gains, with room for transients.
+                        const auto r = resolve (settings, fs);
+                        const auto c = designSwap (r.source, r.target, fs);
+                        double peak = 0.0;
+                        for (double f : logSweep (20.0, 0.499 * fs, 2000))
+                            peak = std::fmax (peak, digitalMagnitude (c, f, fs));
+                        const double bound = 2.0 * peak * std::pow (10.0, (r.wetGainDb + r.outputDb) / 20.0);
+
+                        PickupSwapEngine engine;
+                        engine.prepare (fs);
+                        engine.setSettings (settings);
+                        engine.reset();
+
+                        auto buf = input;
+                        float* chans[] = { buf.data() };
+                        engine.process (chans, 1, (int) buf.size());
+                        ++runs;
+
+                        double maxAbs = 0.0;
+                        bool bad = false;
+                        for (size_t i = 0; i < buf.size(); ++i)
+                        {
+                            const float y = buf[i];
+                            if (! std::isfinite (y) || std::fpclassify (y) == FP_SUBNORMAL)
+                                bad = true;
+                            maxAbs = std::fmax (maxAbs, std::fabs (y));
+                        }
+                        worstRatio = std::fmax (worstRatio, maxAbs / bound);
+
+                        if (bad || maxAbs > bound)
+                        {
+                            check (false, name (s) + " -> " + name (t) + " res " + std::to_string (res)
+                                            + " q " + std::to_string (q) + " cable " + std::to_string (cable)
+                                            + " @ " + std::to_string ((int) fs)
+                                            + (bad ? ": NaN/Inf/denormal" : ": output exceeds bound"));
+                            return;
+                        }
+                    }
 
     std::printf ("  %d runs, peak output at most %.2f of bound\n", runs, worstRatio);
 }
@@ -239,6 +236,9 @@ void testAutomation()
         { "second pickup on/off (every 50 ms)", [] (SwapSettings& s, double ph) { s.positionShift = true; s.secondPickup = (int) (ph * 20) % 2 == 0; } },
         { "second pickup (switch every 10 ms)", [] (SwapSettings& s, double ph) { s.secondPickup = true; s.secondIndex = (int) (ph * 100) % kNumPickups; } },
         { "second position",  [] (SwapSettings& s, double ph) { s.positionShift = s.secondPickup = true; s.secondPosition = 0.16 + 0.12 * std::sin (2 * kPi * 10 * ph); } },
+        { "body (switch every 10 ms)", [] (SwapSettings& s, double ph) { s.bodyIndex = (int) (ph * 100) % kNumBodies; } },
+        { "your body (switch every 10 ms)", [] (SwapSettings& s, double ph) { s.sourceBodyIndex = (int) (ph * 100) % kNumBodies; } },
+        { "body strength",  [] (SwapSettings& s, double ph) { s.bodyIndex = 2; s.bodyStrength = 0.75 + 0.75 * std::sin (2 * kPi * 10 * ph); } },
         { "output",         [] (SwapSettings& s, double ph) { s.outputDb = 12.0 * std::sin (2 * kPi * 10 * ph); } },
     };
 
@@ -345,54 +345,65 @@ void testPositionShift()
     const std::pair<double, double> moves[] = {
         { kBridgePosition, kNeckPosition }, { kNeckPosition, kBridgePosition },
         { kBridgePosition, kMiddlePosition }, { kMiddlePosition, kNeckPosition } };
-    double worstFormula = 0.0, worstAverage = 0.0;
-    for (const auto& [from, to] : moves)
+    const int bassPickup = pickupIndex ("p_bass");
+    for (const bool bass : { false, true })
     {
-        for (double fs : kSampleRates)
+        const double octave = bass ? 0.5 : 1.0;
+        const int own = bass ? bassPickup : 0;
+        double worstFormula = 0.0, worstAverage = 0.0;
+        for (const auto& [from, to] : moves)
         {
-            auto e = makeEngine (fs, { .sourceIndex = 0, .targetIndex = 0, .positionShift = true,
-                                       .sourcePosition = from, .targetPosition = to });
-            std::vector<float> impulse ((size_t) (fs / 4), 0.0f);
-            impulse[0] = 1.0f;
-            const auto h = run (e, impulse);
-            for (double f : logSweep (40.0, 5000.0, 60))
+            for (double fs : kSampleRates)
             {
-                double re = 0.0, im = 0.0;
-                for (size_t i = 0; i < h.size(); ++i)
+                auto e = makeEngine (fs, { .sourceIndex = own, .targetIndex = own, .positionShift = true,
+                                           .sourcePosition = from, .targetPosition = to });
+                std::vector<float> impulse ((size_t) (fs / 4 / octave), 0.0f);
+                impulse[0] = 1.0f;
+                const auto h = run (e, impulse);
+                for (double f : logSweep (40.0 * octave, 5000.0 * octave, 60))
                 {
-                    const double w = 2.0 * kPi * f * (double) i / fs;
-                    re += h[i] * std::cos (w);
-                    im -= h[i] * std::sin (w);
+                    double re = 0.0, im = 0.0;
+                    for (size_t i = 0; i < h.size(); ++i)
+                    {
+                        const double w = 2.0 * kPi * f * (double) i / fs;
+                        re += h[i] * std::cos (w);
+                        im -= h[i] * std::sin (w);
+                    }
+                    const double expected = db (positionShiftMagnitude (from, to, kPositionDepth, f, bass))
+                                          + positionMakeupDb (from, to, bass);
+                    worstFormula = std::fmax (worstFormula, std::fabs (db (std::hypot (re, im)) - expected));
                 }
-                const double expected = db (positionShiftMagnitude (from, to, kPositionDepth, f)) + positionMakeupDb (from, to);
-                worstFormula = std::fmax (worstFormula, std::fabs (db (std::hypot (re, im)) - expected));
             }
-        }
 
-        auto stringPower = [] (double p, double f)
-        {
-            double sum = 0.0;
-            for (double open : kOpenStringsHz)
-                sum += std::pow (std::sin (kPi * f * p / open), 2.0);
-            return sum;
-        };
-        std::vector<double> errors;
-        double mean = 0.0;
-        for (double f : logSweep (80.0, 6000.0, 200))
-        {
-            errors.push_back (db (positionShiftMagnitude (from, to, kPositionDepth, f))
-                              - 10.0 * std::log10 (stringPower (to, f) / stringPower (from, f)));
-            mean += errors.back() / 200.0;
+            auto stringPower = [bass] (double p, double f)
+            {
+                double sum = 0.0;
+                auto add = [&] (const auto& strings)
+                {
+                    for (double open : strings)
+                        sum += std::pow (std::sin (kPi * f * p / open), 2.0);
+                };
+                if (bass) add (kBassStringsHz); else add (kOpenStringsHz);
+                return sum;
+            };
+            std::vector<double> errors;
+            double mean = 0.0;
+            for (double f : logSweep (80.0 * octave, 6000.0 * octave, 200))
+            {
+                errors.push_back (db (positionShiftMagnitude (from, to, kPositionDepth, f, bass))
+                                  - 10.0 * std::log10 (stringPower (to, f) / stringPower (from, f)));
+                mean += errors.back() / 200.0;
+            }
+            double sq = 0.0;
+            for (double x : errors)
+                sq += (x - mean) * (x - mean) / 200.0;
+            worstAverage = std::fmax (worstAverage, std::sqrt (sq));
         }
-        double sq = 0.0;
-        for (double x : errors)
-            sq += (x - mean) * (x - mean) / 200.0;
-        worstAverage = std::fmax (worstAverage, std::sqrt (sq));
+        std::printf ("  %s: engine vs formula: worst %.3f dB; formula vs string average: worst %.2f dB RMS\n",
+                     bass ? "bass" : "guitar", worstFormula, worstAverage);
+        check (worstFormula <= 0.5, "response is off by " + std::to_string (worstFormula) + " dB");
+        check (worstAverage <= 1.0, "string average is off by " + std::to_string (worstAverage) + " dB RMS");
     }
-    std::printf ("  engine vs formula: worst %.3f dB; formula vs six-string average: worst %.2f dB RMS\n",
-                 worstFormula, worstAverage);
-    check (worstFormula <= 0.5, "response is off by " + std::to_string (worstFormula) + " dB");
-    check (worstAverage <= 1.0, "string average is off by " + std::to_string (worstAverage) + " dB RMS");
 
     // Zero latency: a click comes out on the very sample it went in, as the largest
     // peak, and the shift changes that first sample by the makeup gain only.
@@ -442,6 +453,7 @@ void testPositionShift()
             { "on/off",   [] (SwapSettings& s, int n) { s.positionShift = n % 2 == 0; } },
             { "current position", [] (SwapSettings& s, int n) { s.sourcePosition = n % 2 == 0 ? kBridgePosition : kNeckPosition; } },
             { "new position",     [] (SwapSettings& s, int n) { s.targetPosition = n % 2 == 0 ? kBridgePosition : kNeckPosition; } },
+            { "guitar/bass",      [] (SwapSettings& s, int n) { s.sourceIndex = s.targetIndex = n % 2 == 0 ? 0 : pickupIndex ("p_bass"); } },
         };
         for (const auto& move : switches)
         {
@@ -466,18 +478,22 @@ void testPositionShift()
         for (double from : { kMinPosition, 0.07, 0.15, kMaxPosition })
             for (double to : { kMinPosition, 0.07, 0.15, kMaxPosition })
             {
-                auto e = makeEngine (fs, { .sourceIndex = 0, .targetIndex = 0, .positionShift = true,
-                                           .sourcePosition = from, .targetPosition = to });
-                auto in = noise ((int) fs);
-                std::fill (in.begin() + (long) in.size() / 2, in.end(), 0.0f);
-                const auto out = run (e, in);
-                const double bound = (1.0 + kPositionDepth) / (1.0 - kPositionDepth)
-                                   * std::pow (10.0, positionMakeupDb (from, to) / 20.0);
-                bool ok = std::fabs (out.back()) < 1.0e-5;
-                for (float y : out)
-                    ok = ok && std::isfinite (y) && std::fpclassify (y) != FP_SUBNORMAL && std::fabs (y) <= bound;
-                check (ok, "unstable moving " + std::to_string (from) + " -> " + std::to_string (to)
-                               + " @ " + std::to_string ((int) fs) + " Hz");
+                for (const bool bass : { false, true })
+                {
+                    const int own = bass ? bassPickup : 0;
+                    auto e = makeEngine (fs, { .sourceIndex = own, .targetIndex = own, .positionShift = true,
+                                               .sourcePosition = from, .targetPosition = to });
+                    auto in = noise ((int) fs);
+                    std::fill (in.begin() + (long) in.size() / 2, in.end(), 0.0f);
+                    const auto out = run (e, in);
+                    const double bound = (1.0 + kPositionDepth) / (1.0 - kPositionDepth)
+                                       * std::pow (10.0, positionMakeupDb (from, to, bass) / 20.0);
+                    bool ok = std::fabs (out.back()) < 1.0e-5;
+                    for (float y : out)
+                        ok = ok && std::isfinite (y) && std::fpclassify (y) != FP_SUBNORMAL && std::fabs (y) <= bound;
+                    check (ok, "unstable moving " + std::to_string (from) + " -> " + std::to_string (to)
+                                   + " @ " + std::to_string ((int) fs) + " Hz");
+                }
             }
 }
 
@@ -520,7 +536,7 @@ void testSecondPickup()
     const auto both = combine (kPickups[(size_t) red], kBridgePosition, kPickups[(size_t) silver], kMiddlePosition);
     std::printf ("  Red bridge + Silver middle: %.0f Hz, Q %.2f, %.1f dB, at %.1f%%\n",
                  both.f0Hz, both.q, both.levelDb, both.position * 100.0);
-    check (std::fabs (both.f0Hz - 3524.6) < 1.0 && std::fabs (both.position - 0.125) < 0.001, "Red + Silver");
+    check (std::fabs (both.f0Hz - 3980.6) < 1.0 && std::fabs (both.position - 0.1237) < 0.001, "Red + Silver");
 
     double worst = 0.0;
     for (double fs : kSampleRates)
@@ -557,13 +573,210 @@ void testSecondPickup()
 }
 
 // ---------------------------------------------------------------------------
+// A plucked string: harmonics that fade, the higher ones faster. fade 0 = held.
+std::vector<float> pluckedString (double f0, double fade, double fs, double seconds, double every)
+{
+    std::vector<float> buf ((size_t) (seconds * fs));
+    for (size_t i = 0; i < buf.size(); ++i)
+    {
+        const double t = std::fmod ((double) i / fs, every);
+        double y = 0.0;
+        for (int k = 1; k * f0 < std::fmin (9000.0, 0.45 * fs); ++k)
+            y += 0.2 / k * std::exp (-fade * (1.0 + 0.001 * k * f0) * t) * std::sin (2.0 * kPi * k * f0 * t);
+        buf[i] = (float) y;
+    }
+    return buf;
+}
+
+void testBody()
+{
+    std::printf ("Body: same body changes nothing, zero latency, right fade, there and back, no clicks, stable\n");
+
+    auto makeEngine = [] (double fs, const SwapSettings& s)
+    {
+        PickupSwapEngine e;
+        e.prepare (fs);
+        e.setSettings (s);
+        e.reset();
+        return e;
+    };
+    auto run = [] (PickupSwapEngine& e, std::vector<float> buf)
+    {
+        float* chans[] = { buf.data() };
+        e.process (chans, 1, (int) buf.size());
+        return buf;
+    };
+    auto levelAt = [] (const std::vector<float>& x, double t, double fs)
+    {
+        double power = 0.0;
+        for (size_t i = (size_t) (t * fs); i < (size_t) ((t + 0.05) * fs); ++i)
+            power += (double) x[i] * x[i];
+        return 10.0 * std::log10 (power);
+    };
+    auto pair = [] (int from, int to) { return std::string (kBodies[(size_t) from].id) + " -> " + std::string (kBodies[(size_t) to].id); };
+    const int bassPickup = pickupIndex ("p_bass");
+
+    // The same body on both sides, or strength 0, is the sound without a body, bit for bit.
+    const auto plain = [&] { auto e = makeEngine (48000.0, { .positionShift = true }); return run (e, noise (48000)); }();
+    for (int from = 0; from < kNumBodies; ++from)
+        for (int to = 0; to < kNumBodies; ++to)
+        {
+            auto e = makeEngine (48000.0, { .positionShift = true, .sourceBodyIndex = from, .bodyIndex = to,
+                                            .bodyStrength = from == to ? kMaxBodyStrength : 0.0 });
+            check (run (e, noise (48000)) == plain, "changes the sound but should not: " + pair (from, to));
+        }
+    {
+        // Also after a body has been on, once it has finished switching off.
+        SwapSettings s { .sourceIndex = 0, .targetIndex = 0, .bodyIndex = 2 };
+        auto e = makeEngine (48000.0, s);
+        run (e, noise (48000));
+        s.bodyIndex = 0;
+        e.setSettings (s);
+        run (e, std::vector<float> (48000, 0.0f));
+        const auto in = noise (4800), out = run (e, in);
+        double worst = 0.0;
+        for (size_t i = 0; i < in.size(); ++i)
+            worst = std::fmax (worst, std::fabs ((double) out[i] - in[i]));
+        check (worst < 1.0e-6, "switching to solid does not return to the plain sound");
+    }
+
+    for (int from = 0; from < kNumBodies; ++from)
+        for (int to = 0; to < kNumBodies; ++to)
+        {
+            if (from == to)
+                continue;
+            const auto id = pair (from, to);
+            const auto fade = changeBody (from, to, 1.0).fade;
+
+            for (double fs : kSampleRates)
+            {
+                // A click comes out on the sample it went in, as the largest peak.
+                auto e = makeEngine (fs, { .sourceIndex = 0, .targetIndex = 0, .sourceBodyIndex = from, .bodyIndex = to });
+                std::vector<float> click (4096, 0.0f);
+                click[100] = 0.5f;
+                const auto h = run (e, click);
+                size_t first = 0, loudest = 0;
+                while (first < h.size() - 1 && h[first] == 0.0f)
+                    ++first;
+                for (size_t i = 0; i < h.size(); ++i)
+                    if (std::fabs (h[i]) > std::fabs (h[loudest]))
+                        loudest = i;
+                check (first == 100 && loudest == 100, "latency: " + id);
+
+                // One note, then the same again 2 s later. The extra fade is the difference
+                // between the two bodies, up to its limit, and the new pluck starts at full
+                // level. 55 Hz is on a bass.
+                auto fadedBy = [] (double rate, double most, double t)
+                { return rate > 0.0 ? std::fmin (rate * t, most) : std::fmax (rate * t, most); };
+                const double lows  = fadedBy (fade.low,  fade.lowLimit,  0.4) - fadedBy (fade.low,  fade.lowLimit,  1.4);
+                const double highs = fadedBy (fade.high, fade.highLimit, 0.4) - fadedBy (fade.high, fade.highLimit, 1.4);
+                for (double f0 : { 55.0, 82.41, 196.0, 659.3 })
+                {
+                    const bool bass = f0 < 60.0;
+                    const int own = bass ? bassPickup : 0;
+                    const auto note = pluckedString (f0, 0.8, fs, 4.0, 2.0);
+                    auto on = makeEngine (fs, { .sourceIndex = own, .targetIndex = own, .sourceBodyIndex = from, .bodyIndex = to });
+                    const auto out = run (on, note);
+                    auto change = [&] (double t) { return levelAt (out, t, fs) - levelAt (note, t, fs); };
+                    const double faded = change (1.4) - change (0.4), again = change (2.0) - change (0.0);
+                    if (fs == 48000.0 && f0 == 82.41)
+                        std::printf ("  %-18s low E: %+5.1f dB from 0.4 to 1.4 s, %+4.1f dB at the next pluck\n", id.c_str(), faded, again);
+                    check (faded > std::fmin (lows, highs) - 0.5 && faded < std::fmax (lows, highs) + 0.5,
+                           id + " fades by " + std::to_string (faded) + " dB at " + std::to_string (f0));
+                    check (std::fabs (again) < 0.7, id + " does not come back: " + std::to_string (again) + " dB at " + std::to_string (f0));
+                }
+            }
+        }
+
+    // There and back: a solid guitar made hollow, then declared hollow and made solid,
+    // is the solid guitar again. Checked while the fade is short of the limit.
+    for (int b = 1; b < kNumBodies; ++b)
+        for (double f0 : { 82.41, 110.0, 196.0, 659.3 })
+        {
+            const auto note = pluckedString (f0, 0.8, 48000.0, 0.7, 10.0);
+            auto there = makeEngine (48000.0, { .sourceIndex = 0, .targetIndex = 0, .bodyIndex = b });
+            auto back = makeEngine (48000.0, { .sourceIndex = 0, .targetIndex = 0, .sourceBodyIndex = b });
+            const auto away = run (there, note), home = run (back, away);
+            double changed = 0.0, left = 0.0, power = 0.0;
+            for (size_t i = 0; i < note.size(); ++i)
+            {
+                power += (double) note[i] * note[i];
+                changed += std::pow ((double) away[i] - note[i], 2.0);
+                left += std::pow ((double) home[i] - note[i], 2.0);
+            }
+            changed = 10.0 * std::log10 (changed / power);
+            left = 10.0 * std::log10 (left / power);
+            std::printf ("  there and back, %-8s %4.0f Hz: difference %.0f dB, then %.0f dB\n", kBodies[(size_t) b].id.data(), f0, changed, left);
+            check (left < -25.0, "does not come back from " + std::string (kBodies[(size_t) b].id));
+        }
+
+    // No clicks when switching, with nothing else to hide them. The reference is the
+    // sine through the most resonant body, held still.
+    {
+        std::vector<float> sine (48000);
+        for (size_t i = 0; i < sine.size(); ++i)
+            sine[i] = (float) (0.25 * std::sin (2.0 * kPi * 110.0 * (double) i / 48000.0));
+        const SwapSettings base { .sourceIndex = 0, .targetIndex = 0, .bodyIndex = 2, .bodyStrength = kMaxBodyStrength };
+        constexpr size_t settle = 4800;
+        auto still = makeEngine (48000.0, base);
+        const double reference = maxSecondDifference (run (still, sine), settle);
+        double worst = 0.0;
+        for (const bool own : { false, true })
+        for (int from = 0; from < kNumBodies; ++from)
+            for (int to = 0; to < from; ++to)
+            {
+                auto s = base;
+                auto e = makeEngine (48000.0, s);
+                auto buf = sine;
+                for (int start = 0; start < (int) buf.size(); start += 64)
+                {
+                    (own ? s.sourceBodyIndex : s.bodyIndex) = (start / 2400) % 2 == 0 ? from : to;  // switch every 50 ms
+                    e.setSettings (s);
+                    float* chans[] = { buf.data() + start };
+                    e.process (chans, 1, 64);
+                }
+                const double ratio = maxSecondDifference (buf, settle) / reference;
+                worst = std::fmax (worst, ratio);
+                check (ratio <= 2.0, "click when switching " + std::string (own ? "your body " : "body ") + pair (from, to)
+                                         + ": " + std::to_string (ratio));
+            }
+        std::printf ("  switching bodies: at worst %.2fx static\n", worst);
+    }
+
+    // Loud noise, then silence: bounded, and dies away with no NaN or denormals.
+    for (double fs : { 8000.0, 44100.0, 96000.0, 192000.0 })
+        for (int b = 0; b < kNumBodies * kNumBodies; ++b)
+            for (const bool bass : { false, true })
+            {
+                const int own = bass ? bassPickup : 0, from = b / kNumBodies, to = b % kNumBodies;
+                auto e = makeEngine (fs, { .sourceIndex = own, .targetIndex = own, .sourceBodyIndex = from, .bodyIndex = to,
+                                           .bodyStrength = kMaxBodyStrength });
+                auto in = noise ((int) (2.0 * fs));
+                std::fill (in.begin() + (long) in.size() / 2, in.end(), 0.0f);
+                const auto out = run (e, in);
+                bool ok = std::fabs (out.back()) < 1.0e-5;
+                for (float y : out)
+                    ok = ok && std::isfinite (y) && std::fpclassify (y) != FP_SUBNORMAL && std::fabs (y) < 15.0f;
+                check (ok, "unstable: " + pair (from, to) + " @ " + std::to_string ((int) fs) + " Hz");
+            }
+}
+
+// ---------------------------------------------------------------------------
 void testTables()
 {
-    std::printf ("Tables: pickups are well formed\n");
+    std::printf ("Tables: pickups and bodies are well formed\n");
+    check (kBodies[0].id == "solid", "solid must come first: it is the default");
+    for (int from = 0; from < kNumBodies; ++from)
+        for (int to = 0; to < kNumBodies; ++to)
+        {
+            const auto f = changeBody (from, to, 1.0).fade;
+            check (f.low * f.lowLimit >= 0.0 && f.high * f.highLimit >= 0.0,
+                   "fade and limit pull in different directions: body " + std::to_string (from) + " -> " + std::to_string (to));
+        }
     for (int i = 0; i < kNumPickups; ++i)
     {
         const auto& p = kPickups[(size_t) i];
-        check (p.f0Hz > 1000 && p.f0Hz < 6000, name (i) + " f0 outside 1-6 kHz");
+        check (p.f0Hz > 500 && p.f0Hz < 6000, name (i) + " f0 outside 0.5-6 kHz");
         check (p.q > 0.3 && p.q < 6, name (i) + " Q out of range");
         for (int j = 0; j < i; ++j)
             check (kPickups[(size_t) j].id != p.id, "duplicate id " + name (i));
@@ -571,15 +784,33 @@ void testTables()
 }
 } // namespace
 
-int main()
+// No argument runs everything. A group's name runs just that one, so that ctest -j
+// can run them side by side.
+int main (int argc, char** argv)
 {
-    testTables();
-    testIdentity();
-    testResponse();
-    testStability();
-    testPositionShift();
-    testSecondPickup();
-    testAutomation();
+    struct Group { const char* name; void (*run)(); };
+    const Group groups[] = {
+        { "tables",          testTables },
+        { "identity",        testIdentity },
+        { "response",        testResponse },
+        { "stability-44100", [] { testStability (44100.0); } },
+        { "stability-48000", [] { testStability (48000.0); } },
+        { "stability-96000", [] { testStability (96000.0); } },
+        { "position",        testPositionShift },
+        { "second",          testSecondPickup },
+        { "body",            testBody },
+        { "automation",      testAutomation },
+    };
+
+    const std::string wanted = argc > 1 ? argv[1] : "";
+    bool found = false;
+    for (const auto& group : groups)
+        if (wanted.empty() || wanted == group.name)
+        {
+            found = true;
+            group.run();
+        }
+    check (found, "no test group called " + wanted);
 
     if (failures == 0)
         std::printf ("\nAll tests passed.\n");

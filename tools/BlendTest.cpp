@@ -244,7 +244,7 @@ void writeClip (const std::filesystem::path& path, Audio x)
     for (double v : x) { power += v * v / (double) x.size(); peak = std::max (peak, std::fabs (v)); }
     const double gain = power > 0.0 ? 0.06 / std::sqrt (power) : 0.0;
     if (peak * gain > 1.0)
-        std::printf ("  note: %s peaks over full scale (float, not clipped)\n", path.filename().c_str());
+        std::printf ("  note: %s peaks over full scale (float, not clipped)\n", path.filename().string().c_str());
 
     std::ofstream out (path, std::ios::binary);
     auto put = [&out] (auto v) { out.write (reinterpret_cast<const char*> (&v), sizeof v); };
@@ -254,7 +254,7 @@ void writeClip (const std::filesystem::path& path, Audio x)
     put (uint32_t (kRate)); put (uint32_t (kRate * 4)); put (uint16_t (4)); put (uint16_t (32));
     out.write ("data", 4); put (bytes);
     for (double v : x) put ((float) (v * gain));
-    if (! out) { std::printf ("could not write %s\n", path.c_str()); std::exit (1); }
+    if (! out) { std::printf ("could not write %s\n", path.string().c_str()); std::exit (1); }
 }
 
 Audio readRecording (const char* path)
@@ -405,5 +405,5 @@ int main (int argc, char** argv)
     }
     if (! recording.empty())
         writeClip (folder / "recording dry.wav", recording);
-    std::printf ("  written to %s\n", folder.c_str());
+    std::printf ("  written to %s\n", folder.string().c_str());
 }

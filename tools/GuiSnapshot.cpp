@@ -1,8 +1,16 @@
 // Renders the plugin window and every pickup drawing to PNG files, so the GUI
-// can be checked without opening a DAW.   Usage: GuiSnapshot <output folder>
+// can be checked without opening a DAW.   Usage: GuiSnapshot <output folder> [font]
+// The font "Verdana" shows on a Mac how the text comes out on Windows.
 
 #include "PickupArt.h"
 #include "PluginEditor.h"
+
+#if JUCE_WINDOWS
+ #define NOMINMAX
+ #include <windows.h>
+#else
+ #include <CoreFoundation/CoreFoundation.h>
+#endif
 
 namespace
 {
@@ -25,13 +33,15 @@ juce::ComboBox* findBox (juce::Component& parent, const juce::String& title)
     return nullptr;
 }
 
-// Every pickup must be in a folder, and menu and parameter must always agree.
+// Every pickup but the retired ones must be in a folder, and menu and parameter must always agree.
 bool checkPickupMenu (PickupSwapProcessor& processor, const char* paramID, const juce::String& title)
 {
     const std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
     auto* box = findBox (*editor, title);
     auto* param = processor.apvts.getParameter (paramID);
-    if (box == nullptr || box->getNumItems() != pickupswap::kNumPickups)
+    const auto inMenu = std::count_if (pickupswap::kPickups.begin(), pickupswap::kPickups.end(),
+                                       [] (const auto& p) { return ! p.retired; });
+    if (box == nullptr || box->getNumItems() != (int) inMenu)
         return false;
 
     for (int i = 0; i < pickupswap::kNumPickups; ++i)
@@ -43,11 +53,135 @@ bool checkPickupMenu (PickupSwapProcessor& processor, const char* paramID, const
     }
     for (int i = 0; i < pickupswap::kNumPickups; ++i)
     {
+        if (pickupswap::kPickups[(size_t) i].retired)
+            continue;
         box->setSelectedId (i + 1, juce::sendNotificationSync);
         if (juce::roundToInt (param->convertFrom0to1 (param->getValue())) != i)
             return false;
     }
     return true;
+}
+
+juce::Button* findButton (juce::Component& parent, const juce::String& title)
+{
+    for (auto* child : parent.getChildren())
+    {
+        if (auto* button = dynamic_cast<juce::Button*> (child); button != nullptr && button->getTitle() == title)
+            return button;
+        if (auto* found = findButton (*child, title))
+            return found;
+    }
+    return nullptr;
+}
+
+// Exactly the chosen body's button is lit, and clicking a button chooses its body.
+bool checkBodyButtons (const char* paramID, const juce::String& heading)
+{
+    PickupSwapProcessor p;
+    const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    auto* param = p.apvts.getParameter (paramID);
+    auto button = [&] (int i)
+    {
+        const auto name = pickupswap::kBodies[(size_t) i].name;
+        return findButton (*editor, heading + " " + juce::String (name.data(), name.size()));
+    };
+    for (int chosen = pickupswap::kNumBodies - 1; chosen >= 0; --chosen)
+    {
+        if (button (chosen) == nullptr)
+            return false;
+        button (chosen)->onClick();
+        if (juce::roundToInt (param->convertFrom0to1 (param->getValue())) != chosen)
+            return false;
+        for (int i = 0; i < pickupswap::kNumBodies; ++i)
+            if (button (i)->getToggleState() != (i == chosen))
+                return false;
+    }
+    return true;
+}
+
+// JUCE's own dispatch loop can only run once per process, so use the system's.
+void runMessagesFor (int ms)
+{
+   #if JUCE_WINDOWS
+    for (const auto start = GetTickCount64(); GetTickCount64() - start < (ULONGLONG) ms; Sleep (5))
+        for (MSG m; PeekMessageW (&m, nullptr, 0, 0, PM_REMOVE);)
+        {
+            TranslateMessage (&m);
+            DispatchMessageW (&m);
+        }
+   #else
+    CFRunLoopRunInMode (kCFRunLoopDefaultMode, ms / 1000.0, false);
+   #endif
+}
+
+// Opens the real menu, steps into each folder with the keyboard and saves a
+// picture of it, then picks a pickup and checks that the choice arrives.
+bool snapshotPickupMenu (const juce::File& folder)
+{
+    using namespace pickupswap;
+    PickupSwapProcessor p;
+    const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    editor->addToDesktop (0);
+    editor->setVisible (true);
+    auto* box = findBox (*editor, "SOUNDS LIKE");
+    auto& desktop = juce::Desktop::getInstance();
+    auto topWindow = [&desktop] { return desktop.getComponent (desktop.getNumComponents() - 1); };
+    bool ok = true;
+
+    for (int f = 0; f < (int) kPickupFolders.size(); ++f)
+    {
+        // Start on the folder's last pickup, so the picture shows how the current one is marked.
+        int first = -1, last = -1;
+        for (int i = 0; i < kNumPickups; ++i)
+            if (kPickups[(size_t) i].type == kPickupFolders[(size_t) f].type && ! kPickups[(size_t) i].retired)
+            {
+                first = first < 0 ? i : first;
+                last = i;
+            }
+        auto* param = p.apvts.getParameter (ParamID::target);
+        param->setValueNotifyingHost (param->convertTo0to1 ((float) last));
+
+        const int before = desktop.getNumComponents();
+        box->showPopup();
+        auto* root = topWindow();
+        ok = ok && desktop.getNumComponents() == before + 1;
+        if (! ok)
+            return false;
+        for (int i = 0; i <= f; ++i)
+            root->keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+        root->keyPressed (juce::KeyPress (juce::KeyPress::rightKey));
+        auto* sub = topWindow();
+        if (sub == root)
+            return false;
+        // The folder opens on the current pickup, its last: one step down wraps to the first.
+        sub->keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+
+        // Don't run the message loop while the menu is open: JUCE closes menus
+        // when the program isn't the frontmost app.
+        const auto screen = desktop.getDisplays().getPrimaryDisplay()->userBounds.toNearestInt();
+        std::printf ("Folder %d: %d x %d, on screen: %s\n", f, sub->getWidth(), sub->getHeight(),
+                     screen.contains (sub->getScreenBounds()) ? "yes" : "NO");
+        ok = screen.contains (sub->getScreenBounds()) && ok;
+        for (auto* item : sub->getChildren())
+            if (! sub->getLocalBounds().contains (item->getBounds()))
+            {
+                std::printf ("  a pickup is scrolled out of sight: FAIL\n");
+                ok = false;
+            }
+        ok = writePng (sub->createComponentSnapshot (sub->getLocalBounds(), true, 2.0f),
+                       folder.getChildFile ("menu-" + juce::String (f) + ".png")) && ok;
+        if (f == 0)
+            ok = writePng (root->createComponentSnapshot (root->getLocalBounds(), true, 2.0f),
+                           folder.getChildFile ("menu-root.png")) && ok;
+
+        // Return picks the highlighted item: the first pickup in this folder.
+        sub->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+        runMessagesFor (300);
+        const int chosen = juce::roundToInt (param->convertFrom0to1 (param->getValue()));
+        std::printf ("  picked %s: %s\n", kPickups[(size_t) chosen].id.data(), chosen == first ? "ok" : "FAIL");
+        ok = ok && chosen == first;
+    }
+    return ok;
 }
 }
 
@@ -57,25 +191,34 @@ int main (int argc, char* argv[])
         return 1;
 
     const juce::ScopedJuceInitialiser_GUI init;
+    if (argc > 2)
+        juce::LookAndFeel::getDefaultLookAndFeel().setDefaultSansSerifTypefaceName (juce::String::fromUTF8 (argv[2]));
     const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (argv[1]));
     folder.createDirectory();
     bool ok = true;
 
     {
         PickupSwapProcessor p;
-        const bool menusOk = checkPickupMenu (p, ParamID::source, "YOUR GUITAR")
+        const bool menusOk = checkPickupMenu (p, ParamID::source, "YOUR INSTRUMENT")
                           && checkPickupMenu (p, ParamID::target, "SOUNDS LIKE")
                           && checkPickupMenu (p, ParamID::second, "SECOND PICKUP");
         std::printf ("Pickup menus: %s\n", menusOk ? "ok" : "FAIL");
         ok = menusOk;
+
+        const bool bodyOk = checkBodyButtons (ParamID::sourceBody, "Your body is") && checkBodyButtons (ParamID::body, "Make it");
+        std::printf ("Body buttons: %s\n", bodyOk ? "ok" : "FAIL");
+        ok = ok && bodyOk;
     }
 
+    ok = snapshotPickupMenu (folder) && ok;
+
     {
-        // A v1 session has no position or second-pickup parameters: loading one must switch both off.
+        // A v1 session has no position, second-pickup or body parameters: loading one must switch them off.
         PickupSwapProcessor old, p;
         auto state = old.apvts.copyState();
         for (const char* id : { ParamID::posShift, ParamID::sourcePos, ParamID::targetPos,
-                                ParamID::secondOn, ParamID::second, ParamID::secondPos })
+                                ParamID::secondOn, ParamID::second, ParamID::secondPos,
+                                ParamID::body, ParamID::bodyAmount, ParamID::sourceBody })
             state.removeChild (state.getChildWithProperty ("id", id), nullptr);
         juce::MemoryBlock data;
         juce::AudioProcessor::copyXmlToBinary (*state.createXml(), data);
@@ -84,15 +227,21 @@ int main (int argc, char* argv[])
         shift->setValueNotifyingHost (1.0f);
         auto* second = p.apvts.getParameter (ParamID::secondOn);
         second->setValueNotifyingHost (1.0f);
-        const bool wasOn = shift->getValue() > 0.5f && second->getValue() > 0.5f;
+        auto* body = p.apvts.getParameter (ParamID::body);
+        body->setValueNotifyingHost (1.0f);
+        auto* ownBody = p.apvts.getParameter (ParamID::sourceBody);
+        ownBody->setValueNotifyingHost (1.0f);
+        const bool wasOn = ownBody->getValue() > 0.5f && shift->getValue() > 0.5f && second->getValue() > 0.5f && body->getValue() > 0.5f;
         p.setStateInformation (data.getData(), (int) data.getSize());
-        const bool v1Ok = wasOn && state.getNumChildren() == 8 && shift->getValue() < 0.5f && second->getValue() < 0.5f;
-        std::printf ("v1 session loads with position shift and second pickup off: %s\n", v1Ok ? "ok" : "FAIL");
+        const bool v1Ok = wasOn && state.getNumChildren() == 8 && shift->getValue() < 0.5f && second->getValue() < 0.5f
+                          && body->getValue() == 0.0f && ownBody->getValue() == 0.0f;
+        std::printf ("v1 session loads with position shift, second pickup and body off: %s\n", v1Ok ? "ok" : "FAIL");
         ok = ok && v1Ok;
 
         shift->setValueNotifyingHost (1.0f);
+        body->setValueNotifyingHost (body->convertTo0to1 (2.0f));  // hollow
         p.prepareToPlay (48000.0, 512);
-        std::printf ("Reported latency with position shift on: %d samples\n", p.getLatencySamples());
+        std::printf ("Reported latency with position shift and body on: %d samples\n", p.getLatencySamples());
         ok = ok && p.getLatencySamples() == 0;
         const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
         ok = writePng (editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f),
@@ -116,9 +265,25 @@ int main (int argc, char* argv[])
                        folder.getChildFile ("editor-second-pickup.png")) && ok;
     }
 
+    {
+        // A bass: Jazz Bass to mudbucker, with position shift on.
+        PickupSwapProcessor p;
+        auto set = [&p] (const char* id, double v)
+        {
+            auto* param = p.apvts.getParameter (id);
+            param->setValueNotifyingHost (param->convertTo0to1 ((float) v));
+        };
+        set (ParamID::source, pickupswap::pickupIndex ("jazz_bass"));
+        set (ParamID::target, pickupswap::pickupIndex ("mudbucker"));
+        set (ParamID::posShift, 1);
+        const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+        ok = writePng (editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f),
+                       folder.getChildFile ("editor-bass.png")) && ok;
+    }
+
     PickupSwapProcessor processor;
     auto* target = processor.apvts.getParameter (ParamID::target);
-    for (const char* id : { "jazzmaster", "jb_jr", "lace_silver" })
+    for (const char* id : { "jazzmaster", "jb_jr", "lace_silver", "mustang", "mustang_bass", "rockfield_mafia", "teisco_top20", "off_kiltertron", "lollar_blademaster", "lollar_regal", "lollar_mini", "rockfield_fat_ass" })
     {
         target->setValueNotifyingHost (target->convertTo0to1 ((float) pickupswap::pickupIndex (id)));
         const std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());

@@ -1,29 +1,40 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(PickupSwap VERSION 0.3.0 LANGUAGES C CXX)
+project(PickupSwap VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+# Windows: build the C++ runtime in, so nobody has to install Microsoft's redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_subdirectory(libs/JUCE)
 
 # ---------------------------------------------------------------- plugin ----
+if(APPLE)
+    set(PLUGIN_FORMATS AU Standalone)
+    # Installs the AU into ~/Library/Audio/Plug-Ins/Components after each build.
+    set(INSTALL_PLUGIN TRUE)
+else()
+    set(PLUGIN_FORMATS VST3 Standalone)
+    # The VST3 folder on Windows needs admin rights, so copy the plugin there by hand.
+    set(INSTALL_PLUGIN FALSE)
+endif()
+
 juce_add_plugin(PickupSwap
     COMPANY_NAME "PickupSwap"
     BUNDLE_ID com.pickupswap.pickupswap
     PLUGIN_MANUFACTURER_CODE Pksw
     PLUGIN_CODE Pswp
     PRODUCT_NAME "Pickup Swap"
-    FORMATS AU Standalone
+    FORMATS ${PLUGIN_FORMATS}
     AU_MAIN_TYPE kAudioUnitType_Effect
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-    # Installs the AU into ~/Library/Audio/Plug-Ins/Components after each build.
-    COPY_PLUGIN_AFTER_BUILD TRUE)
+    COPY_PLUGIN_AFTER_BUILD ${INSTALL_PLUGIN})
 
 target_sources(PickupSwap PRIVATE
     Source/PluginProcessor.cpp
@@ -50,13 +61,21 @@ target_link_libraries(PickupSwap
 enable_testing()
 add_executable(PickupSwapTests tests/DspTests.cpp)
 target_include_directories(PickupSwapTests PRIVATE Source)
-add_test(NAME PickupSwapDsp COMMAND PickupSwapTests)
+foreach(group tables identity response stability-44100 stability-48000 stability-96000 position second body automation)
+    add_test(NAME ${group} COMMAND PickupSwapTests ${group})
+endforeach()
 
 # -------------------------------------------------------------- blend test ----
 # Not built by default: offline experiment on simulating two blended pickups.
 #   cmake --build build --config Release --target BlendTest
 add_executable(BlendTest EXCLUDE_FROM_ALL tools/BlendTest.cpp)
 target_include_directories(BlendTest PRIVATE Source)
+
+# --------------------------------------------------------------- body test ----
+# Not built by default: runs a recording through every body, for tuning them by ear.
+#   cmake --build build --config Release --target BodyTest
+add_executable(BodyTest EXCLUDE_FROM_ALL tools/BodyTest.cpp)
+target_include_directories(BodyTest PRIVATE Source)
 
 # ------------------------------------------------------------ GUI snapshot ----
 # Not built by default: renders the plugin window to PNGs for checking the GUI.

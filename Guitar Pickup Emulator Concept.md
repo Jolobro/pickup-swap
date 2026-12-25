@@ -10,18 +10,23 @@ and spend the effort on good pickup values and tuning by ear.
 
 ## Project setup
 - Framework: JUCE 8.0.15 (in `libs/JUCE`), CMake, Xcode generator
-- Formats: AU (for Logic Pro) + Standalone
+- Formats: AU (for Logic Pro) + Standalone on the Mac, VST3 + Standalone on Windows
 - Generate project: `cmake -B build -G Xcode` (then open `build/PickupSwap.xcodeproj` if you like)
 - Build command: `cmake --build build --config Release`; the AU is copied to
   `~/Library/Audio/Plug-Ins/Components/Pickup Swap.component`
-- Tests: `ctest --test-dir build -C Release --output-on-failure`
+- Tests: `ctest --test-dir build -C Release -j 6 --output-on-failure`
 - Validate the AU: `auval -v aufx Pswp Pksw`
+- **Windows** (needs Visual Studio with C++, and CMake): `cmake -B build`, then the same build
+  and test commands. Copy `build/PickupSwap_artefacts/Release/VST3/Pickup Swap.vst3` to
+  `C:\Program Files\Common Files\VST3`. Without a PC: `.github/workflows/windows.yml` builds, tests
+  and validates it on GitHub; the plugin is under the run's Artifacts, next to pictures of the GUI
+- The window shrinks to fit when a Windows screen is too low for it
 - Test DAW / host: Logic Pro (plus the Standalone app for quick checks)
 - Code map: pickup table `Source/PickupTable.h`,
-  filter `Source/SwapFilter.h`, position shift `Source/PositionShift.h`, smoothing/mixing `Source/PickupSwapEngine.h`,
+  filter `Source/SwapFilter.h`, position shift `Source/PositionShift.h`, body `Source/BodyEffect.h`, smoothing/mixing `Source/PickupSwapEngine.h`,
   tests `tests/DspTests.cpp`, pickup drawings `Source/PickupArt.h/.cpp`
 - Check the GUI without a DAW: build target `GuiSnapshot`, then run it with an output
-  folder; it renders the window and every pickup drawing to PNG
+  folder; it renders the window and every pickup drawing to PNG. Add `Verdana` to see the text as on Windows
 - The user's guitar (default source): Gibson Les Paul, stock humbuckers
   <!-- add model/year if known, e.g. Burstbucker, 490R/498T, '57 Classic -->
 
@@ -83,6 +88,8 @@ plugin can't tell the strings apart, so it averages the six echoes (standard tun
 - A makeup gain keeps loudness about the same. The shift runs before the swap biquad,
   and Amount blends both.
 - Off is bit-identical to v1, and v1 sessions load with it off.
+- **Bass:** when the source is a bass pickup, the user is playing a bass, so the average
+  runs over the four bass strings (E A D G) instead. There is no switch for it.
 
 ### Second pickup (v3, off by default)
 Makes the target two pickups switched on together, wired in parallel (e.g. Red Lace at
@@ -98,6 +105,28 @@ pickup that comes closest, then goes through the swap biquad and position shift.
 - **No quack.** The notches of a real blend differ per string, and averaging over the
   strings removes them. A dedicated blend filter was tried in `tools/BlendTest.cpp`
   and wasn't worth it.
+
+### Body (v4, off by default)
+Makes a guitar with one kind of body fade and resonate more like one with another:
+solid, semi-hollow, hollow or aluminum. A magnetic pickup mostly hears the body in *how the string dies away*, so EQ alone can't
+do it. It runs first: string → body → position shift → swap biquad.
+
+- **Fade:** extra dB per second since the last pluck, below and above 1 kHz, up to a
+  limit. Hollow fades faster; aluminum rings longer, mostly in the highs.
+- **Resonances:** three gentle low-mid peaks, stronger for a moment after each pluck.
+- **From body to body.** Every body is described compared with a solid one. The effect
+  takes off the resonances of "Your body" (an exact inverse, also without latency),
+  applies the *difference* in fade, and adds the resonances of the new body.
+- **Adding sustain is limited to 10 dB** (at 100% strength), because it brings up hiss and
+  hum too. From hollow to solid that lasts about the first second of a note.
+- **One fade for all strings.** A new pluck brings the level back only by its share of
+  the sound: `g² = share + (1 − share)·g²`. Against damping each note on its own, that is
+  within 0.5 dB for chords and single notes and 2 dB for a ringing arpeggio.
+- **Plucks** are found above 4 kHz, where a new note is bright and ringing strings
+  aren't. Zero latency: no lookahead.
+- **The same body twice = no change**, bit-identical to v3.
+- **The numbers in `kBodies` are guesses, not measurements, and have not been ear-tested.**
+  Tune them with `tools/BodyTest.cpp`, which runs a recording through every body.
 
 ### Parameters
 | Param | Range | Notes |
@@ -116,8 +145,12 @@ pickup that comes closest, then goes through the swap biquad and position shift.
 | Second pickup on | on/off | Default off (= v2) |
 | Second pickup | list | Default Lace Sensor Silver |
 | Second pickup position | 4–28% | Default middle |
+| Your body | Solid, Semi-hollow, Hollow, Aluminum | The guitar being played. Default Solid |
+| Body | same list | What it should sound like. Default Solid (= v3) |
+| Body strength | 0–150% | Scales the difference between the two |
 
 Position buttons (typical values, not measured): bridge 7%, middle 15%, neck 25%.
+On a bass, a Precision pickup sits near the middle spot.
 
 ## Pickup table (starting values — tune by ear)
 These are **approximate loaded values** (typical pots, ~500 pF cable), meant as
@@ -136,20 +169,65 @@ number and note the source in `docs/pickup-sources.md`.
 | `jaguar` | Fender Jaguar | 4800 | 2.4 | −4 | Corgan (Siamese Dream "sad guitar"), Shields |
 | `rick_toaster` | Rickenbacker "toaster" | 4500 | 2.8 | −3 | Lennon 325, Harrison 360/12 |
 | `filtertron` | Gretsch Filter'Tron | 4800 | 2.0 | −3 | Harrison (Gretsch Duo Jet / Country Gent) |
-| `lace_blue` | Lace Sensor Blue (single) | 2100 | 1.0 | −2 | Greenwood Tele Plus neck; Corgan Strat neck |
-| `lace_red` | Lace Sensor Red (single) | 1850 | 1.0 | −1 | Corgan Strat bridge |
-| `lace_red_dually` | Lace Sensor Red-Red Dually (humbucker) | 1450 | 1.0 | +2 | **Greenwood Tele Plus bridge** |
+| `lace_blue` | Lace Sensor Blue (single) | 2400 | 1.35 | −2 | Greenwood Tele Plus neck; Corgan Strat neck |
+| `lace_red` | Lace Sensor Red (single) | 2150 | 1.3 | −1 | Corgan Strat bridge |
+| `lace_red_dually` | Lace Sensor Red-Red Dually (humbucker) | 1650 | 1.2 | +2 | **Greenwood Tele Plus bridge** |
 | `wide_range` | Fender Wide Range humbucker | 3500 | 1.8 | +1 | Thom Yorke (Tele Deluxe) |
 | `dimarzio_corgan` | DiMarzio Billy Corgan single-size humbucker | 3000 | 1.6 | +3 | Corgan signature Strat (2008) |
 | `jb_jr` | Seymour Duncan JB Jr. (single-size humbucker) | 2300 | 1.4 | +3 | O'Brien EOB Strat bridge |
 | `texas_special` | Fender Texas Special Strat | 3950 | 2.1 | −2 | O'Brien EOB Strat middle |
-| `lace_gold` | Lace Sensor Gold (single) | 3600 | 1.0 | −3 | O'Brien's Clapton Strats |
+| `lace_gold` | Lace Sensor Gold (single) | 4100 | 1.7 | −3 | O'Brien's Clapton Strats |
 | `lipstick` | Danelectro lipstick | 5200 | 1.6 | −4 | DeLeo's Danelectro (STP, 2010) |
-| `lace_silver` | Lace Sensor Silver (single) | 3000 | 1.0 | −2.5 | Corgan Strat middle |
+| `lace_silver` | Lace Sensor Silver (single) | 3350 | 1.7 | −2.5 | Corgan Strat middle |
+| `gold_foil` | DeArmond gold foil | 3250 | 1.8 | −2 | '60s Harmony and Silvertone guitars |
+| `charlie_christian` | Charlie Christian bar pickup | 3100 | 1.0 | −1 | Charlie Christian (Gibson ES-150) |
+| `rick_horseshoe` | Rickenbacker horseshoe | 3500 | 1.8 | −1 | "Frying Pan" and '30s lap steels |
+| `alumitone` | Lace Alumitone humbucker | 2350 | 1.0 | −1 | Modern aluminum-frame design |
+| `emg_81` | EMG 81 (active) | 1630 | 1.2 | +4 | Metallica, Zakk Wylde |
+| `firebird` | Gibson Firebird humbucker | 4500 | 2.0 | −2 | Johnny Winter |
+| `dynasonic` | DeArmond DynaSonic | 3000 | 2.4 | 0 | Duane Eddy, Cliff Gallup (Gretsch) |
+| `p_bass` | Fender Precision Bass split-coil | 2600 | 1.8 | 0 | James Jamerson, Steve Harris |
+| `jazz_bass` | Fender Jazz Bass | 3550 | 2.0 | −2 | Jaco Pastorius, Geddy Lee |
+| `stingray` | Music Man StingRay (active) | 3800 | 1.4 | +2 | Flea, Bernard Edwards |
+| `mudbucker` | Gibson EB-0 "mudbucker" | 900 | 1.2 | +4 | Jack Bruce (EB-3) |
+| `rick_bass` | Rickenbacker 4001 bass | 3300 | 2.2 | −1 | Chris Squire, Paul McCartney |
+| `hofner_bass` | Hofner 500/1 violin bass | 2800 | 1.3 | −3 | Paul McCartney |
+| `thunderbird` | Gibson Thunderbird bass | 2400 | 1.6 | +2 | John Entwistle, Nikki Sixx |
+| `rick_higain` | Rickenbacker Hi-Gain | 3500 | 2.5 | −1 | Peter Buck 360, Paul Weller 330 |
+| `mustang` | Fender Mustang vintage single coil | 3950 | 2.2 | −3 | Kurt Cobain; '60s Mustang and Duo-Sonic |
+| `mustang_bass` | Fender Mustang Bass split-coil | 3950 | 1.9 | −2 | Tina Weymouth (Talking Heads) |
+| `rockfield_mafia` | Rockfield Mafia humbucker | 2450 | 1.8 | +2.5 | B.C. Rich guitars; Zoltan Bathory |
+| `rockfield_fat_ass` | Rockfield Fat Ass humbucker | 2250 | 1.6 | +3 | **Retired**: not in the menus, kept for old sessions |
+| `rockfield_swc` | Rockfield SWC humbucker | 2550 | 1.8 | +1 | Slightly overwound bridge model |
+| `rockfield_swv` | Rockfield SWV humbucker | 2850 | 1.9 | −0.5 | PAF-style neck model |
+| `tele_neck` | Fender Tele neck | 4100 | 1.5 | −3 | Vintage-style Telecasters |
+| `duncan_jb` | Seymour Duncan JB | 2250 | 1.2 | +3 | Made for Jeff Beck; '80s hard rock |
+| `super_distortion` | DiMarzio Super Distortion | 2500 | 1.5 | +3 | Ace Frehley, Al Di Meola |
+| `gibson_mini` | Gibson mini-humbucker | 3600 | 1.9 | −1 | Pete Townshend (Les Paul Deluxe) |
+| `tri_sonic` | Burns Tri-Sonic | 4350 | 1.8 | −2.5 | Brian May (Red Special) |
+| `emg_40dc` | EMG 40DC soapbar (active) | 4300 | 1.2 | +3 | Modern 5-string basses |
+| `p_bass_51` | '51 Precision Bass single coil | 3500 | 2.1 | −1 | Early-'50s P-Basses; Sting |
+| `teisco_top20` | Teisco Top 20 | 4200 | 1.8 | −3 | Robert Smith (The Cure), in his Jazzmaster |
+| `quarter_pound` | Seymour Duncan Quarter Pound | 2400 | 1.7 | +1 | High-output Strat replacement (SSL-4) |
+| `invader` | Seymour Duncan Invader | 2200 | 1.2 | +4 | Tom DeLonge (Blink-182) |
+| `lollar_special_s` | Lollar Special S bridge | 3200 | 2.0 | −1.5 | Overwound Strat bridge model |
+| `lollar_imperial_hw` | Lollar High Wind Imperial | 2550 | 1.6 | +1 | Hotter PAF-style bridge model |
+| `fralin_vintage_hot` | Lindy Fralin Vintage Hot | 3750 | 2.0 | −2.5 | Slightly overwound Strat bridge model |
+| `fralin_hc_p90` | Lindy Fralin hum-canceling P-90 | 2850 | 2.0 | 0 | Noiseless P-90 replacement |
+| `off_kiltertron` | Alameda Off-Kiltertron | 4000 | 1.8 | −2 | Alameda Clam Shack, Beatnik Baron |
+| `lollar_blademaster` | Lollar Blademaster bridge | 2600 | 1.9 | +1 | High-output Jazzmaster replacement |
+| `lollar_regal` | Lollar Regal bridge | 2900 | 1.8 | +1 | Remake of the '70s Fender Wide Range |
+| `lollar_mini` | Lollar mini-humbucker | 3250 | 1.9 | −1 | Bridge model, '70s Les Paul Deluxe style |
+| `antiquity2_mini` | Seymour Duncan Antiquity II mini-humbucker | 3050 | 1.8 | −0.5 | Bridge model, vintage style |
+| `duncan_sm3` | Seymour Duncan Seymourized mini-humbucker (SM-3) | 2600 | 1.6 | +1.5 | Bridge model, hotter Firebird style |
+| `duncan_sm2` | Seymour Duncan Custom mini-humbucker (SM-2) | 2200 | 1.4 | +2.5 | Bridge model, high output |
 
 Notes on the table:
-- **Lace Sensors** have unusually low Q (a broad, flat peak). That's a big part of why
-  Greenwood's and early Corgan's guitars sound "flat but hot" rather than glassy.
+- **Removing a pickup** means marking it `retired`, never deleting its row: sessions save the
+  row number. It leaves the menus, but an old session that uses it still loads and sounds the same.
+- **Lace Sensors** differ a lot by colour. Red, Blue and the Dually are dark, like hot
+  humbuckers; Gold and Silver are much closer to ordinary Fender single coils. Their Q was
+  once set to 1.0, but measured ones have sharper peaks than that.
 - **Jazzmaster ≠ P-90.** Both are wide "soapbar"-looking pickups, but the Jazzmaster
   is a flat, wide single coil: smoother and less mid-heavy than a P-90, warmer than a
   Strat. Its 1 MΩ pots keep the peak fairly sharp.
@@ -162,12 +240,18 @@ menu (in Logic, the menu in the plugin window's header).
 
 ## Known limitations (accepted)
 - **Position shift is an average over the strings.** It gets the overall tone of a
-  position, not the exact notches of each string, and it assumes standard tuning. Two
+  position, not the exact notches of each string, and it assumes standard tuning
+  (on a bass, four strings). Two
   pickups together get the right overall tone, but not the hollow notches ("quack").
+- **Bass pickups on a guitar** give a guitar with that pickup's tone curve, not a bass sound.
 - **Humbucker vs single coil.** A humbucker's two coils sense two points on the
   string, which adds a mild upper-mid dip. Not modelled in v1; if needed, try a gentle
   peaking cut around 1.5–3 kHz on the single-coil targets.
-- Not modelled: magnetic string pull, sustain, hum and noise, dynamics or
+- **Body is one fade for the whole guitar.** A new note over a ringing chord lifts the
+  chord a little too. Going to a body that rings longer (hollow to solid, or anything to
+  aluminum) also raises hiss and hum as notes fade. Feedback from a loud amp is neither
+  added nor removed.
+- Not modelled: magnetic string pull, hum and noise, dynamics or
   compression, and treble loss from the volume knob.
 
 ## Testing
@@ -181,6 +265,9 @@ menu (in Logic, the menu in the plugin window's header).
   must come out on the same sample it went in, and switching must not click.
 - **Second pickup:** off must change nothing, the order of the pair must not matter, and
   every pair must be stable.
+- **Body:** the same body twice must change nothing, a click must come out on the same
+  sample it went in, the fade must match the table and end at the next pluck, going to
+  another body and back must return the original, and switching must not click.
 - **Automation:** sweep each parameter quickly under audio. There must be no clicks
   or zipper noise.
 - **Ear test (user):** play the same riff through each target pickup and A/B against

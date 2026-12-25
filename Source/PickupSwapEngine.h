@@ -5,6 +5,7 @@
 // redesigned every kSubBlock samples from the smoothed values. We smooth the
 // physical parameters, never the coefficients.
 
+#include "BodyEffect.h"
 #include "PickupTable.h"
 #include "PositionShift.h"
 #include "SwapFilter.h"
@@ -34,6 +35,10 @@ struct SwapSettings
     bool secondPickup = false;      // the target is two pickups switched on together
     int secondIndex = kDefaultSecondIndex;
     double secondPosition = kMiddlePosition;
+
+    int sourceBodyIndex = 0;        // the body of the guitar being played
+    int bodyIndex = 0;              // the body it should have; the same = no change
+    double bodyStrength = 1.0;      // 0..1.5
 };
 
 // Two pickups wired in parallel, as the one pickup that comes closest.
@@ -65,6 +70,7 @@ struct ResolvedSwap
     double outputDb;
     double amount;
     double targetPosition;
+    bool bass;          // playing a bass: position shift uses its strings
 };
 
 inline ResolvedSwap resolve (const SwapSettings& s, double sampleRate)
@@ -92,6 +98,7 @@ inline ResolvedSwap resolve (const SwapSettings& s, double sampleRate)
     r.outputDb  = std::clamp (s.outputDb, -12.0, 12.0);
     r.amount    = std::clamp (s.amount, 0.0, 1.0);
     r.targetPosition = tgt.position;
+    r.bass = isBass (src);
     return r;
 }
 
@@ -108,6 +115,8 @@ public:
         alpha = 1.0 - std::exp (-kSubBlock / (kSmoothingSeconds * sampleRate));
         for (auto& p : shifters)
             p.prepare (sampleRate);
+        for (auto& b : bodies)
+            b.prepare (sampleRate);
         reset();
     }
 
@@ -125,6 +134,8 @@ public:
         current = targetState();
         for (auto& p : shifters)
             p.reset();
+        for (auto& b : bodies)
+            b.reset();
         for (auto& f : filters)
         {
             f.reset();
@@ -145,6 +156,21 @@ public:
             current.glideTowards (goal, alpha);
             const bool shifting = prev.depth > 0.0 || current.depth > 0.0;
 
+            // First in line, as on the guitar: the body shapes the string, the pickup hears it.
+            const bool hasBody = current.body.size() > 0.0;
+            if (hasBody)
+            {
+                const auto body = designBody (current.body, sampleRate);
+                for (auto& b : bodies)
+                {
+                    b.setCoeffs (body);
+                    b.setBass (goal.bass > 0.5);
+                }
+            }
+            else if (prev.body.size() > 0.0)
+                for (auto& b : bodies)
+                    b.reset();
+
             const auto coeffs = designSwap (current.source(), current.target(), sampleRate);
             for (int ch = 0; ch < numChannels; ++ch)
                 filters[(size_t) ch].setCoeffs (coeffs);
@@ -158,26 +184,30 @@ public:
                 float* x = channels[ch] + start;
                 auto& f = filters[(size_t) ch];
                 auto& p = shifters[(size_t) ch];
+                auto& b = bodies[(size_t) ch];
 
                 for (int i = 0; i < n; ++i)
                 {
                     const double t = (i + 1) / (double) n;
                     const double in = x[i];
-                    double moved = in;
+                    const double played = hasBody ? b.process (in) : in;
+                    double moved = played;
                     if (shifting)
-                        moved = p.process (in, prev.sourcePos + (current.sourcePos - prev.sourcePos) * t,
+                        moved = p.process (played, prev.sourcePos + (current.sourcePos - prev.sourcePos) * t,
                                                prev.targetPos + (current.targetPos - prev.targetPos) * t,
-                                               prev.depth + (current.depth - prev.depth) * t);
+                                               prev.depth + (current.depth - prev.depth) * t,
+                                               prev.bass + (current.bass - prev.bass) * t);
                     else
-                        p.push (in);
+                        p.push (played);
 
                     double wet = f.process (moved);
-                    if (shifting && std::fabs (wet) < 1.0e-30)
+                    if (std::fabs (wet) < 1.0e-30)
                         wet = 0.0;  // the tail's last samples would be denormal floats
                     x[i] = (float) (in  * (dry0 + (dry1 - dry0) * t)
                                   + wet * (wet0 + (wet1 - wet0) * t));
                 }
                 f.flushDenormals();
+                b.flushDenormals();
             }
         }
     }
@@ -189,6 +219,8 @@ private:
         double logF0s = 0, qs = 1, logF0t = 0, qt = 1;
         double wetGainDb = 0, outputDb = 0, amount = 1;
         double sourcePos = kBridgePosition, targetPos = kNeckPosition, depth = 0, makeupDb = 0;
+        double bass = 0;  // 0 = guitar strings, 1 = bass strings
+        BodyChange body;
 
         Resonance source() const { return { std::exp2 (logF0s), qs }; }
         Resonance target() const { return { std::exp2 (logF0t), qt }; }
@@ -209,6 +241,10 @@ private:
             step (targetPos, g.targetPos);
             step (depth, g.depth);
             step (makeupDb, g.makeupDb);
+            step (bass, g.bass);
+            body.glideTowards (g.body, a);
+            if (std::fabs (bass - g.bass) < 1.0e-6)
+                bass = g.bass;  // arrive, so only one set of strings is computed
 
             // Finish the fade-out, so that "off" is a true bypass.
             if (g.depth == 0.0 && depth < 1.0e-6)
@@ -227,10 +263,14 @@ private:
         s.amount = r.amount;
         s.sourcePos = settings.sourcePosition;
         s.targetPos = r.targetPosition;
+        s.bass = r.bass ? 1.0 : 0.0;
+        s.body = changeBody (std::clamp (settings.sourceBodyIndex, 0, kNumBodies - 1),
+                             std::clamp (settings.bodyIndex, 0, kNumBodies - 1),
+                             std::clamp (settings.bodyStrength, 0.0, kMaxBodyStrength));
         if (settings.positionShift)
         {
             s.depth = kPositionDepth;
-            s.makeupDb = positionMakeupDb (s.sourcePos, s.targetPos);
+            s.makeupDb = positionMakeupDb (s.sourcePos, s.targetPos, r.bass);
         }
         return s;
     }
@@ -241,6 +281,7 @@ private:
     double alpha = 1.0;
     std::array<Biquad, kMaxChannels> filters;
     std::array<PositionShifter, kMaxChannels> shifters;
+    std::array<BodyEffect, kMaxChannels> bodies;
 };
 
 } // namespace pickupswap

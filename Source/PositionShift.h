@@ -15,6 +15,9 @@
 // change over the six strings. The taps add up to less than 1, so the feedback
 // is always stable. d = 0 is an exact bypass. Equal positions cancel exactly.
 //
+// On a bass the same thing happens with the four bass strings. `bass` goes from 0
+// (guitar) to 1 (bass) and blends the two averages, so switching never clicks.
+//
 // Zero latency: the direct signal is never delayed, only the echoes are.
 
 #include "SwapFilter.h"
@@ -39,37 +42,42 @@ inline constexpr double kPositionDepth = 0.8;
 
 // Standard tuning, low E to high E.
 inline constexpr std::array kOpenStringsHz { 82.41, 110.0, 146.83, 196.0, 246.94, 329.63 };
+inline constexpr std::array kBassStringsHz { 41.20, 55.0, 73.42, 98.0 };
 
 // |1 - depth * M_p| at one frequency.
-inline double positionMagnitude (double position, double depth, double fHz)
+inline double positionMagnitude (double position, double depth, double fHz, bool bass = false)
 {
     double re = 0.0, im = 0.0;
-    for (double open : kOpenStringsHz)
+    auto add = [&] (const auto& strings)
     {
-        const double w = 2.0 * kPi * fHz * position / open;
-        re += std::cos (w);
-        im -= std::sin (w);
-    }
-    const double g = depth / (double) kOpenStringsHz.size();
+        for (double open : strings)
+        {
+            const double w = 2.0 * kPi * fHz * position / open;
+            re += std::cos (w) / (double) strings.size();
+            im -= std::sin (w) / (double) strings.size();
+        }
+    };
+    if (bass) add (kBassStringsHz); else add (kOpenStringsHz);
+    const double g = depth;
     return std::hypot (1.0 - g * re, g * im);
 }
 
-inline double positionShiftMagnitude (double source, double target, double depth, double fHz)
+inline double positionShiftMagnitude (double source, double target, double depth, double fHz, bool bass = false)
 {
-    return positionMagnitude (target, depth, fHz) / positionMagnitude (source, depth, fHz);
+    return positionMagnitude (target, depth, fHz, bass) / positionMagnitude (source, depth, fHz, bass);
 }
 
 // Gain that keeps the loudness about the same after a shift. A neck pickup really
 // does hear more string movement, but guitars set it lower to balance that out.
-inline double positionMakeupDb (double source, double target)
+inline double positionMakeupDb (double source, double target, bool bass = false)
 {
     constexpr int points = 32;
-    constexpr double lo = 80.0, hi = 2500.0;
+    const double lo = bass ? 40.0 : 80.0, hi = bass ? 1250.0 : 2500.0;  // a bass is an octave lower
     double power = 0.0;
     for (int i = 0; i < points; ++i)
     {
         const double m = positionShiftMagnitude (source, target, kPositionDepth,
-                                                 lo * std::pow (hi / lo, i / double (points - 1)));
+                                                 lo * std::pow (hi / lo, i / double (points - 1)), bass);
         power += m * m;
     }
     return -10.0 * std::log10 (power / points);
@@ -83,7 +91,7 @@ public:
     {
         sampleRate = newSampleRate;
         size_t size = 16;
-        while ((double) size < kMaxPosition / kOpenStringsHz[0] * sampleRate + 4.0)
+        while ((double) size < kMaxPosition / kBassStringsHz[0] * sampleRate + 4.0)
             size *= 2;
         dry.assign (size, 0.0);
         shifted.assign (size, 0.0);
@@ -100,18 +108,29 @@ public:
     // While off: just keep the history so that switching on is smooth.
     void push (double x) noexcept { write (x, x); }
 
-    double process (double x, double source, double target, double depth) noexcept
+    double process (double x, double source, double target, double depth, double bass = 0.0) noexcept
     {
         double echoes = 0.0;
-        for (double open : kOpenStringsHz)
-            echoes += read (shifted, source / open) - read (dry, target / open);
+        if (bass < 1.0)
+            echoes += (1.0 - bass) * averageEcho (kOpenStringsHz, source, target);
+        if (bass > 0.0)
+            echoes += bass * averageEcho (kBassStringsHz, source, target);
 
-        const double y = x + depth / (double) kOpenStringsHz.size() * echoes;
+        const double y = x + depth * echoes;
         write (x, std::fabs (y) < 1.0e-20 ? 0.0 : y);  // -400 dB: no denormals in the feedback
         return y;
     }
 
 private:
+    template <typename Strings>
+    double averageEcho (const Strings& strings, double source, double target) const noexcept
+    {
+        double sum = 0.0;
+        for (double open : strings)
+            sum += read (shifted, source / open) - read (dry, target / open);
+        return sum / (double) strings.size();
+    }
+
     void write (double x, double y) noexcept
     {
         dry[pos] = x;

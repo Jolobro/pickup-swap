@@ -128,6 +128,9 @@ public:
         return y;
     }
 
+    // The next output, apart from what the next input adds to it (b0 x).
+    double held() const noexcept { return z1; }
+
     // Keep the state out of denormal range during long silences, independent
     // of the CPU's flush-to-zero setting.
     void flushDenormals() noexcept

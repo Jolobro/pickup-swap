@@ -78,6 +78,20 @@ void poleRow (Graphics& g, float y, float radius, bool slotted, float gap = kStr
         pole (g, stringX (i, gap), y, radius, slotted);
 }
 
+void bassPoles (Graphics& g, float y, float radius, bool slotted, float gap = 58.0f)
+{
+    for (int i = 0; i < 4; ++i)
+        pole (g, kCx + ((float) i - 1.5f) * gap, y, radius, slotted);
+}
+
+// Bass single coils have two poles per string, one either side of it.
+void polePairs (Graphics& g, float centreX, float y, int strings, float gap)
+{
+    for (int i = 0; i < strings; ++i)
+        for (float side : { -9.0f, 9.0f })
+            pole (g, centreX + ((float) i - (float) (strings - 1) / 2) * gap + side, y, 6.0f, false);
+}
+
 void mountingRing (Graphics& g, Colour c)
 {
     plastic (g, centred (310, 156), 10, c);
@@ -100,6 +114,15 @@ void laceCover (Graphics& g, float cy, Colour body, Colour mark)
 
     g.setColour (mark);
     g.fillRoundedRectangle (r.getRight() - 58, cy + 12, 24, 6, 3);
+}
+
+void steelBlade (Graphics& g, Rect blade)
+{
+    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    g.fillRoundedRectangle (blade.expanded (1.5f), 3);
+    g.setGradientFill ({ kSteel.brighter (0.5f), 0, blade.getY(),
+                         kSteel.darker (0.5f), 0, blade.getBottom(), false });
+    g.fillRoundedRectangle (blade, 2);
 }
 
 void singleCoilScrews (Graphics& g)
@@ -131,10 +154,12 @@ void drawShape (Graphics& g, const PickupArt& art)
             break;
 
         case PickupShape::wideRange:
+        case PickupShape::regal:
             metal (g, centred (304, 146), 11, body);
             // Its signature: three screws on each coil, on opposite halves.
+            // Lollar's photo of the Regal shows them the other way round.
             for (int i = 0; i < 6; ++i)
-                pole (g, stringX (i, 40), i < 3 ? kCy + 36 : kCy - 36, 7.5f, true);
+                pole (g, stringX (i, 40), (i < 3) == (art.shape == PickupShape::wideRange) ? kCy + 36 : kCy - 36, 7.5f, true);
             break;
 
         case PickupShape::filtertron:
@@ -167,6 +192,12 @@ void drawShape (Graphics& g, const PickupArt& art)
             singleCoilScrews (g);
             plastic (g, centred (268, 62), 28, body);
             poleRow (g, kCy, 7.0f, false);
+            break;
+
+        case PickupShape::plainCover:
+            // Strat-sized, but the closed cover hides the poles.
+            singleCoilScrews (g);
+            plastic (g, centred (268, 62), 28, body);
             break;
 
         case PickupShape::teleBridge:
@@ -233,14 +264,240 @@ void drawShape (Graphics& g, const PickupArt& art)
             singleCoilScrews (g);
             plastic (g, centred (268, 66), 28, body);
             for (float y : { kCy - 13.0f, kCy + 13.0f })
+                steelBlade (g, centred (206, 7, y));
+            break;
+
+        case PickupShape::goldFoil:
+        {
+            // Textured foil showing through a window in a chrome frame.
+            metal (g, centred (300, 118), 14, body);
+            const auto foil = centred (250, 72);
+            g.setGradientFill ({ accent.brighter (0.5f), foil.getX(), foil.getY(),
+                                 accent.darker (0.3f), foil.getRight(), foil.getBottom(), false });
+            g.fillRoundedRectangle (foil, 6);
+            for (int row = 0; row < 8; ++row)
+                for (int col = 0; col < 30; ++col)
+                {
+                    const float x = foil.getX() + 5 + (float) col * 8 + (row % 2 == 0 ? 0.0f : 4.0f);
+                    const float y = foil.getY() + 5 + (float) row * 8.3f;
+                    g.setColour (accent.darker (0.7f).withAlpha (0.6f));
+                    g.fillEllipse (x, y, 3.6f, 3.6f);
+                    g.setColour (juce::Colours::white.withAlpha (0.45f));
+                    g.fillEllipse (x - 0.8f, y - 0.8f, 1.8f, 1.8f);
+                }
+            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.drawRoundedRectangle (foil, 6, 1.6f);
+            pole (g, 22, kCy, 4.5f, true);
+            pole (g, kW - 22, kCy, 4.5f, true);
+            break;
+        }
+
+        case PickupShape::barPickup:
+        {
+            // One long blade in a bound, six-sided plate; the magnets are inside the guitar.
+            const auto r = centred (300, 92);
+            juce::Path plate;
+            plate.startNewSubPath (r.getX(), kCy);
+            plate.lineTo (r.getX() + 24, r.getY());
+            plate.lineTo (r.getRight() - 24, r.getY());
+            plate.lineTo (r.getRight(), kCy);
+            plate.lineTo (r.getRight() - 24, r.getBottom());
+            plate.lineTo (r.getX() + 24, r.getBottom());
+            plate.closeSubPath();
+            g.setColour (juce::Colours::black.withAlpha (0.3f));
+            g.fillPath (plate, juce::AffineTransform::translation (0, 4));
+            g.setGradientFill ({ body.brighter (0.15f), 0, r.getY(), body.darker (0.2f), 0, r.getBottom(), false });
+            g.fillPath (plate);
+            g.setColour (accent);
+            g.strokePath (plate, juce::PathStrokeType (5.0f, juce::PathStrokeType::mitered));
+            steelBlade (g, centred (214, 10));
+            pole (g, 34, kCy, 4.5f, true);
+            pole (g, kW - 34, kCy, 4.5f, true);
+            break;
+        }
+
+        case PickupShape::horseshoe:
+        case PickupShape::horseshoeBass:
+            // Two magnets arch over the strings, leaving the poles in the gap.
+            plastic (g, centred (270, 80), 6, kBlack);
+            if (art.shape == PickupShape::horseshoeBass)
+                bassPoles (g, kCy, 7.5f, true);
+            else
+                poleRow (g, kCy, 7.0f, true);
+            metal (g, centred (296, 50, kCy - 42), 7, body);
+            metal (g, centred (296, 50, kCy + 42), 7, body);
+            break;
+
+        case PickupShape::alumitone:
+            // An open aluminium frame: the frame itself is the coil.
+            metal (g, centred (284, 126), 12, body);
+            for (float y : { kCy - 32.0f, kCy + 32.0f })
             {
-                const auto blade = centred (206, 7, y);
-                g.setColour (juce::Colours::black.withAlpha (0.45f));
-                g.fillRoundedRectangle (blade.expanded (1.5f), 3);
-                g.setGradientFill ({ kSteel.brighter (0.5f), 0, blade.getY(),
-                                     kSteel.darker (0.5f), 0, blade.getBottom(), false });
-                g.fillRoundedRectangle (blade, 2);
+                const auto slot = centred (244, 36, y);
+                g.setColour (juce::Colour (0xff101114));
+                g.fillRoundedRectangle (slot, 10);
+                metal (g, slot.reduced (14, 12), 5, body.darker (0.25f));
             }
+            break;
+
+        case PickupShape::active:
+            mountingRing (g, body);
+            plastic (g, centred (264, 122), 9, body.brighter (0.06f));
+            // Sealed: no poles, just a small badge.
+            g.setColour (kSteel);
+            g.setFont (juce::Font (juce::FontOptions (20.0f, juce::Font::bold)));
+            g.drawText ("81", centred (50, 24, kCy + 40).translated (96, 0), juce::Justification::centred);
+            break;
+
+        case PickupShape::firebird:
+            singleCoilScrews (g);
+            metal (g, centred (268, 92), 7, body);
+            break;
+
+        case PickupShape::dynasonic:
+            metal (g, centred (300, 128), 12, accent);
+            plastic (g, centred (264, 96), 8, body);
+            // Big magnets, each with its own height screw beside it.
+            poleRow (g, kCy - 16, 10.5f, false, 38);
+            poleRow (g, kCy + 26, 5.0f, true, 38);
+            break;
+
+        case PickupShape::splitCoil:
+            // Two halves, two strings each, one nearer the neck.
+            for (float side : { -1.0f, 1.0f })
+            {
+                const float x = kCx + side * 74, y = kCy + side * 34;
+                plastic (g, Rect (144, 62).withCentre ({ x, y }), 8, body);
+                polePairs (g, x, y, 2, 62);
+            }
+            break;
+
+        case PickupShape::splitOval:
+            // Split like a Precision, but smaller rounded covers that hide the poles.
+            for (float side : { -1.0f, 1.0f })
+                plastic (g, Rect (134, 56).withCentre ({ kCx + side * 70, kCy + side * 31 }), 27, body);
+            break;
+
+        case PickupShape::jazzBass:
+            plastic (g, centred (306, 54), 8, body);
+            polePairs (g, kCx, kCy, 4, 66);
+            break;
+
+        case PickupShape::stingray:
+            plastic (g, centred (300, 122), 20, body);
+            bassPoles (g, kCy - 26, 12.0f, false, 64);
+            bassPoles (g, kCy + 26, 12.0f, false, 64);
+            break;
+
+        case PickupShape::mudbucker:
+            // The biggest of the lot: a deep chrome box with a row of screws.
+            metal (g, centred (314, 162), 14, body);
+            bassPoles (g, kCy, 9.0f, true, 62);
+            break;
+
+        case PickupShape::staple:
+            // Flat bar poles, like staples, with a height screw for each.
+            metal (g, centred (284, 104), 8, body);
+            for (int i = 0; i < 4; ++i)
+            {
+                g.setColour (kBlack);
+                g.fillRoundedRectangle (Rect (36, 9).withCentre ({ kCx + ((float) i - 1.5f) * 58, kCy - 18 }), 3);
+            }
+            bassPoles (g, kCy + 22, 5.5f, true);
+            break;
+
+        case PickupShape::thunderbird:
+            metal (g, centred (308, 124), 12, body.darker (0.2f));
+            metal (g, centred (264, 84), 7, body);
+            break;
+
+        case PickupShape::hiGain:
+            // The toaster without its cover: six big button-top poles on a black bobbin.
+            metal (g, centred (300, 118), 10, accent);
+            plastic (g, centred (256, 88), 10, body);
+            poleRow (g, kCy, 13.0f, false, 38);
+            pole (g, 21, kCy, 4.5f, true);
+            pole (g, kW - 21, kCy, 4.5f, true);
+            break;
+
+        case PickupShape::metalCover:
+            // Narrow closed metal cover, no visible poles.
+            singleCoilScrews (g);
+            metal (g, centred (262, 56), 26, body);
+            break;
+
+        case PickupShape::gibsonMini:
+            // A small covered humbucker in a P-90-sized surround, screws near one edge.
+            plastic (g, centred (300, 124), 14, accent);
+            metal (g, centred (244, 84), 7, body);
+            poleRow (g, kCy + 27, 5.0f, true);
+            break;
+
+        case PickupShape::triSonic:
+            // Rounded chrome cover with a round hole over each string.
+            singleCoilScrews (g);
+            metal (g, centred (268, 82), 36, body);
+            for (int i = 0; i < 6; ++i)
+            {
+                g.setColour (juce::Colour (0xff101114));
+                g.fillEllipse (Rect (21, 21).withCentre ({ stringX (i), kCy }));
+            }
+            break;
+
+        case PickupShape::bassSoapbar:
+            // Sealed block: no poles, just the mounting screws in opposite corners.
+            plastic (g, centred (312, 112), 12, body);
+            pole (g, 18, kCy + 42, 5.0f, true);
+            pole (g, kW - 18, kCy - 42, 5.0f, true);
+            break;
+
+        case PickupShape::bassSingle:
+            // One big pole per string on a bare bobbin.
+            singleCoilScrews (g);
+            plastic (g, centred (268, 70), 30, body);
+            bassPoles (g, kCy, 9.0f, false);
+            break;
+
+        case PickupShape::chromeFrame:
+            // Chrome frame round a plastic insert with six slotted screws.
+            singleCoilScrews (g);
+            metal (g, centred (272, 92), 9, body);
+            plastic (g, centred (236, 38), 2, accent);
+            poleRow (g, kCy, 8.0f, true);
+            break;
+
+        case PickupShape::bigPoleStrat:
+            // Quarter-inch magnets: nearly twice the usual width.
+            singleCoilScrews (g);
+            plastic (g, centred (268, 62), 28, body);
+            poleRow (g, kCy, 12.0f, false);
+            break;
+
+        case PickupShape::domePoles:
+            // Oversized dome-topped poles on both coils.
+            mountingRing (g, accent);
+            plastic (g, centred (262, 124), 5, body);
+            poleRow (g, kCy - 29, 14.0f, false, 38);
+            poleRow (g, kCy + 29, 14.0f, false, 38);
+            break;
+
+        case PickupShape::offKilter:
+            // Two unlike coils in a Filter'Tron cover: rod magnets above, a bar below.
+            metal (g, centred (290, 126), 14, body);
+            plastic (g, centred (236, 26, kCy - 32), 5, kBlack);
+            poleRow (g, kCy - 32, 9.5f, false, 40);
+            g.setColour (kBlack);
+            g.fillRect (centred (5, 40, kCy + 1));
+            plastic (g, centred (236, 20, kCy + 31), 5, kBlack);
+            steelBlade (g, centred (226, 10, kCy + 31));
+            pole (g, 25, kCy, 4.5f, true);
+            pole (g, kW - 25, kCy, 4.5f, true);
+            break;
+
+        case PickupShape::bladeJazzmaster:
+            // A Jazzmaster cover with one long blade, wider than the strings, instead of poles.
+            plastic (g, centred (304, 136), 14, body);
+            steelBlade (g, centred (214, 9));
             break;
     }
 }

@@ -1,0 +1,60 @@
+# Builds the Windows plugin, tests it and keeps it as a download (Artifacts on the run's page).
+name: Windows
+
+on:
+  push:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Configure
+        run: cmake -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel --target ALL_BUILD GuiSnapshot BlendTest BodyTest
+
+      - name: DSP tests
+        run: ctest --test-dir build -C Release -j 4 --output-on-failure
+
+      - name: Validate the VST3
+        run: |
+          curl -sSfLO https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip
+          7z x pluginval_Windows.zip
+          ./pluginval.exe --strictness-level 5 --verbose --validate "build/PickupSwap_artefacts/Release/VST3/Pickup Swap.vst3"
+
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v7
+        with:
+          name: Pickup Swap for Windows
+          path: |
+            build/PickupSwap_artefacts/Release/VST3/Pickup Swap.vst3
+            build/PickupSwap_artefacts/Release/Standalone/Pickup Swap.exe
+          if-no-files-found: error
+
+      # Last, and allowed to fail: the runner's small screen can be too low for the biggest menus.
+      - name: Pictures of the GUI
+        continue-on-error: true
+        run: build/GuiSnapshot_artefacts/Release/GuiSnapshot.exe snapshots
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GUI pictures
+          path: snapshots

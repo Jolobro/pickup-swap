@@ -5,7 +5,7 @@
 #include "PluginProcessor.h"
 
 // One pickup: its picture, its name menu and who used it.
-// Clicking the picture opens the menu.
+// Clicking the picture opens the menu, which shows a picture of every pickup.
 class PickupCard final : public juce::Component
 {
 public:
@@ -19,6 +19,7 @@ private:
     juce::Rectangle<int> artArea() const;
 
     juce::String heading;
+    int pickup = 0;  // table index
     juce::ComboBox box;
     juce::ParameterAttachment attachment;
 
@@ -64,6 +65,8 @@ private:
     juce::ToggleButton toggle { "Position shift" };
     PositionPicker from, to;
     juce::AudioProcessorValueTreeState::ButtonAttachment attachment;
+    bool playingBass = false;  // set by the source pickup
+    juce::ParameterAttachment sourceAttachment;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PositionPanel)
 };
@@ -93,6 +96,56 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SecondPickupPanel)
 };
 
+// One row of buttons, one for each kind of body.
+class BodyPicker final : public juce::Component
+{
+public:
+    BodyPicker (juce::AudioProcessorValueTreeState&, const char* paramID, const juce::String& heading);
+
+    void resized() override;
+
+private:
+    juce::Label label;
+    std::array<juce::TextButton, (size_t) pickupswap::kNumBodies> buttons;
+    juce::ParameterAttachment attachment;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BodyPicker)
+};
+
+// The guitar's own body, the one it should have, and how strongly to change it.
+// The same body twice leaves the sound alone.
+class BodyPanel final : public juce::Component
+{
+public:
+    explicit BodyPanel (juce::AudioProcessorValueTreeState&);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void showState();
+
+    juce::AudioProcessorValueTreeState& state;
+    BodyPicker from, to;
+    juce::Label strengthLabel;
+    juce::Slider strength { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::AudioProcessorValueTreeState::SliderAttachment strengthAttachment;
+    std::array<std::unique_ptr<juce::ParameterAttachment>, 2> watched;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BodyPanel)
+};
+
+class PickupLook final : public juce::LookAndFeel_V4
+{
+public:
+    // JUCE would line a folder up on the current pickup, scrolling the first
+    // rows out of sight. Every picture should show as soon as a folder opens.
+    juce::PopupMenu::Options getOptionsForComboBoxPopupMenu (juce::ComboBox& box, juce::Label& label) override
+    {
+        return LookAndFeel_V4::getOptionsForComboBoxPopupMenu (box, label).withItemThatMustBeVisible (0);
+    }
+};
+
 class PickupSwapEditor final : public juce::AudioProcessorEditor
 {
 public:
@@ -110,10 +163,11 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
 
-    juce::LookAndFeel_V4 look;
+    PickupLook look;
     PickupCard sourceCard, targetCard;
     PositionPanel positionPanel;
     SecondPickupPanel secondPanel;
+    BodyPanel bodyPanel;
     std::array<Knob, 6> knobs;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PickupSwapEditor)

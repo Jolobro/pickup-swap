@@ -20,6 +20,9 @@ namespace ParamID
     inline constexpr const char* secondOn   = "secondOn";
     inline constexpr const char* second     = "second";
     inline constexpr const char* secondPos  = "secondPos";
+    inline constexpr const char* body       = "body";
+    inline constexpr const char* bodyAmount = "bodyAmount";
+    inline constexpr const char* sourceBody = "sourceBody";
 }
 
 class PickupSwapProcessor final : public juce::AudioProcessor
@@ -42,8 +45,8 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    // No built-in presets: the host saves and loads them. 0 is fine for AU and
-    // Standalone, and 1 would list a do-nothing "Untitled" preset. Other plugin
+    // No built-in presets: the host saves and loads them. 0 is fine for AU, VST3
+    // and Standalone, and 1 would list a do-nothing "Untitled" preset. Other plugin
     // formats may need at least 1.
     int getNumPrograms() override { return 0; }
     int getCurrentProgram() override { return 0; }
@@ -76,6 +79,9 @@ private:
     std::atomic<float>* pSecondOn = nullptr;
     std::atomic<float>* pSecond = nullptr;
     std::atomic<float>* pSecondPos = nullptr;
+    std::atomic<float>* pBody = nullptr;
+    std::atomic<float>* pBodyAmount = nullptr;
+    std::atomic<float>* pSourceBody = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PickupSwapProcessor)
 };
