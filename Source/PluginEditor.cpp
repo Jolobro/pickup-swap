@@ -12,7 +12,7 @@ const juce::Colour kText       { 0xffeceae4 };
 const juce::Colour kDimText    { 0xffa9abb2 };
 const juce::Colour kAccent     { 0xffe0a23c };
 
-constexpr int kMargin = 18, kHeaderHeight = 52, kCardHeight = 258, kArrowWidth = 44, kPositionHeight = 116, kSecondHeight = 116,
+constexpr int kMargin = 18, kHeaderHeight = 52, kCardHeight = 288, kArrowWidth = 44, kPositionHeight = 116, kSecondHeight = 116,
               kBodyHeight = 80, kKnobsHeight = 126, kGap = 12;
 
 juce::String toString (std::string_view s) { return juce::String::fromUTF8 (s.data(), (int) s.size()); }
@@ -107,14 +107,17 @@ void showPickup (juce::ComboBox& box, int index)
 }
 
 // ------------------------------------------------------------------- card ---
-PickupCard::PickupCard (juce::AudioProcessorValueTreeState& apvts, const char* paramID, const juce::String& h)
+PickupCard::PickupCard (juce::AudioProcessorValueTreeState& apvts, const char* paramID, const char* tbxID, const char* knobID,
+                        const juce::String& h)
     : heading (h),
       attachment (*apvts.getParameter (paramID), [this] (float index)
       {
           pickup = juce::roundToInt (index);
           showPickup (box, pickup);
           repaint();
-      })
+      }),
+      tbxAttachment (apvts, tbxID, tbx),
+      knobAttachment (apvts, knobID, knob)
 {
     fillPickupMenu (box);
 
@@ -128,12 +131,24 @@ PickupCard::PickupCard (juce::AudioProcessorValueTreeState& apvts, const char* p
     addAndMakeVisible (box);
     attachment.sendInitialUpdate();
 
+    addAndMakeVisible (tbx);
+    tbx.setTitle (heading + " TBX");
+    addAndMakeVisible (knob);
+    knob.setTitle (heading + " TBX knob");
+    knob.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 20);
+    tbx.onStateChange = [this]
+    {
+        knob.setEnabled (tbx.getToggleState());
+        knob.setAlpha (tbx.getToggleState() ? 1.0f : 0.4f);
+    };
+    tbx.onStateChange();
+
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
 juce::Rectangle<int> PickupCard::artArea() const
 {
-    return getLocalBounds().withTrimmedTop (34).withTrimmedBottom (74).reduced (14, 0);
+    return getLocalBounds().withTrimmedTop (34).withTrimmedBottom (104).reduced (14, 0);
 }
 
 void PickupCard::paint (juce::Graphics& g)
@@ -149,12 +164,18 @@ void PickupCard::paint (juce::Graphics& g)
     g.setColour (kDimText);
     g.setFont (font (13));
     g.drawText (toString (kPickups[(size_t) pickup].usedBy),
-                getLocalBounds().removeFromBottom (30).reduced (12, 0), juce::Justification::centred);
+                getLocalBounds().withTrimmedBottom (32).removeFromBottom (28).reduced (12, 0), juce::Justification::centred);
 }
 
 void PickupCard::resized()
 {
-    box.setBounds (getLocalBounds().withTrimmedBottom (30).removeFromBottom (30).reduced (14, 0));
+    auto area = getLocalBounds().reduced (14, 0);
+    area.removeFromBottom (6);
+    auto tone = area.removeFromBottom (26);
+    tbx.setBounds (tone.removeFromLeft (98));
+    knob.setBounds (tone);
+    area.removeFromBottom (28);
+    box.setBounds (area.removeFromBottom (30));
 }
 
 void PickupCard::mouseUp (const juce::MouseEvent& e)
@@ -427,8 +448,8 @@ void BodyPanel::resized()
 // ----------------------------------------------------------------- editor ---
 PickupSwapEditor::PickupSwapEditor (PickupSwapProcessor& p)
     : AudioProcessorEditor (p),
-      sourceCard (p.apvts, ParamID::source, "YOUR INSTRUMENT"),
-      targetCard (p.apvts, ParamID::target, "SOUNDS LIKE"),
+      sourceCard (p.apvts, ParamID::source, ParamID::sourceTbx, ParamID::sourceKnob, "YOUR INSTRUMENT"),
+      targetCard (p.apvts, ParamID::target, ParamID::targetTbx, ParamID::targetKnob, "SOUNDS LIKE"),
       positionPanel (p.apvts),
       secondPanel (p.apvts),
       bodyPanel (p.apvts)

@@ -45,6 +45,10 @@ PickupSwapProcessor::PickupSwapProcessor()
     pBody       = apvts.getRawParameterValue (ParamID::body);
     pBodyAmount = apvts.getRawParameterValue (ParamID::bodyAmount);
     pSourceBody = apvts.getRawParameterValue (ParamID::sourceBody);
+    pSourceTbx  = apvts.getRawParameterValue (ParamID::sourceTbx);
+    pSourceKnob = apvts.getRawParameterValue (ParamID::sourceKnob);
+    pTargetTbx  = apvts.getRawParameterValue (ParamID::targetTbx);
+    pTargetKnob = apvts.getRawParameterValue (ParamID::targetKnob);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createLayout()
@@ -107,6 +111,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout PickupSwapProcessor::createL
         std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::bodyAmount, 4 }, "Body strength",
                                                 NormalisableRange<float> (0.0f, (float) (kMaxBodyStrength * 100.0)), 100.0f, percent),
         std::make_unique<AudioParameterChoice> (ParameterID { ParamID::sourceBody, 5 }, "Your body", bodyNames(), 0),
+
+        // Added in v5, also off by default. Your own knob only goes down to the detent:
+        // below it the treble is gone, and bringing it back would mostly bring up hiss.
+        std::make_unique<AudioParameterBool>   (ParameterID { ParamID::sourceTbx, 6 }, "Your TBX on", false),
+        std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::sourceKnob, 6 }, "Your TBX knob",
+                                                NormalisableRange<float> ((float) kTbxDetent, (float) kTbxMax, 0.1f), (float) kTbxDetent,
+                                                decimals ("", 1)),
+        std::make_unique<AudioParameterBool>   (ParameterID { ParamID::targetTbx, 6 }, "Target TBX on", false),
+        std::make_unique<AudioParameterFloat>  (ParameterID { ParamID::targetKnob, 6 }, "Target TBX knob",
+                                                NormalisableRange<float> (0.0f, (float) kTbxMax, 0.1f), (float) kTbxDetent,
+                                                decimals ("", 1)),
     };
 }
 
@@ -130,6 +145,10 @@ SwapSettings PickupSwapProcessor::readSettings() const
     s.bodyIndex        = juce::roundToInt (pBody->load());
     s.bodyStrength     = pBodyAmount->load() / 100.0;
     s.sourceBodyIndex  = juce::roundToInt (pSourceBody->load());
+    s.sourceTbx        = pSourceTbx->load() > 0.5f;
+    s.sourceTbxKnob    = pSourceKnob->load();
+    s.targetTbx        = pTargetTbx->load() > 0.5f;
+    s.targetTbxKnob    = pTargetKnob->load();
     return s;
 }
 

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(PickupSwap VERSION 0.5.0 LANGUAGES C CXX)
+project(PickupSwap VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +22,7 @@ else()
 endif()
 
 juce_add_plugin(PickupSwap
-    COMPANY_NAME "PickupSwap"
+    COMPANY_NAME "Jonah Audio"
     BUNDLE_ID com.pickupswap.pickupswap
     PLUGIN_MANUFACTURER_CODE Pksw
     PLUGIN_CODE Pswp
@@ -61,7 +61,7 @@ target_link_libraries(PickupSwap
 enable_testing()
 add_executable(PickupSwapTests tests/DspTests.cpp)
 target_include_directories(PickupSwapTests PRIVATE Source)
-foreach(group tables identity response stability-44100 stability-48000 stability-96000 position second body automation)
+foreach(group tables identity response stability-44100 stability-48000 stability-96000 position second body tbx automation)
     add_test(NAME ${group} COMMAND PickupSwapTests ${group})
 endforeach()
 

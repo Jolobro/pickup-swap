@@ -60,6 +60,18 @@ replaces one, note the source here.
 The four Rockfield values are ranked by DC resistance, which is only a rough guide (it depends on
 wire gauge too). Their drawings are a generic black open-coil humbucker, not checked against photos.
 
+TBX tone knob (`Source/ToneControl.h`):
+- Parts: 250k audio + 1M stacked pot, 82 kΩ, 0.022 µF (Fender's TBX kit; Premier Guitar, Mod Garage, Sep and Oct 2010).
+- Circuit: put together from descriptions, then checked against the wiring picture in Premier Guitar's part 1, which
+  shows the same connections (signal to the 1M wiper; its end lug to the 82k and the 250k wiper; 250k to the capacitor).
+  So a stock TBX at 5 is duller than an ordinary tone pot at 10. With the 82k changed to 220k (a common mod, not
+  modelled) the two would be about equal. GuitarNutz 2 thread 7187 (JohnH): the 1M section is
+  under 1 kΩ from 0 to 5, then rises linearly to ~1M; the 250k section is ~25 kΩ at 2.5 and open at 5; the 82k sits past
+  the 1M section, across the capacitor. Thread 8890 (Phostenix): 82 kΩ load at the click, 1M + 82k at 10.
+  Phostenix calls the 1M section closer to an audio taper, so settings between 5 and 10 are less certain than the ends.
+- Estimates: 2 kΩ of winding per henry (the measured pickups above have 1.7-2.1), and that the table's 200 kΩ load
+  stands for 500k volume, 500k tone and a 1M amp. Not checked against a real TBX or by ear.
+
 Who used what:
 - Corgan: Gish/Siamese Dream-era Strat with Lace Sensors, Blue neck, Silver middle, Red bridge
   (edroman.com Billy Corgan page).

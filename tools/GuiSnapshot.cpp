@@ -142,6 +142,52 @@ bool checkBodyClicks (bool slip)
     return ok;
 }
 
+// Clicks the TBX switches in the window and measures what the whole plugin does to a sine.
+bool checkTbxSwitches()
+{
+    PickupSwapProcessor p;
+    const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    for (const char* id : { ParamID::source, ParamID::target })
+    {
+        auto* param = p.apvts.getParameter (id);
+        param->setValueNotifyingHost (param->convertTo0to1 ((float) pickupswap::pickupIndex ("lace_red_dually")));
+    }
+    auto level = [&p] (double hz)
+    {
+        p.prepareToPlay (48000.0, 48000);
+        juce::AudioBuffer<float> audio (2, 48000);
+        for (int i = 0; i < 48000; ++i)
+            for (int ch = 0; ch < 2; ++ch)
+                audio.setSample (ch, i, (float) (0.1 * std::sin (juce::MathConstants<double>::twoPi * hz * i / 48000.0)));
+        juce::MidiBuffer midi;
+        p.processBlock (audio, midi);
+        return juce::Decibels::gainToDecibels (audio.getRMSLevel (0, 24000, 24000) / (0.1f / std::sqrt (2.0f)));
+    };
+    bool ok = true;
+    for (const juce::String card : { "YOUR INSTRUMENT", "SOUNDS LIKE" })
+    {
+        auto* button = find<juce::Button> (*editor, card + " TBX");
+        auto* knob = find<juce::Slider> (*editor, card + " TBX knob");
+        if (button == nullptr || knob == nullptr)
+            return false;
+        const auto off = level (1600.0);
+        button->setToggleState (true, juce::sendNotificationSync);
+        for (const double at : { 5.0, 7.5, 10.0 })
+        {
+            knob->setValue (at, juce::sendNotificationSync);
+            std::printf ("  %s, TBX on at %.1f: %+.1f dB @ 200, %+.1f @ 800, %+.1f @ 1600, %+.1f @ 3000\n", card.toRawUTF8(), at,
+                         level (200.0), level (800.0), level (1600.0), level (3000.0));
+            const bool taken = card == "YOUR INSTRUMENT";
+            const auto change = level (1600.0) - off;
+            ok = ok && (at < 6.0 ? (taken ? change > 5.0f : change < -5.0f) : at < 9.0 || (taken ? change < -1.0f : change > 1.0f));
+        }
+        button->setToggleState (false, juce::sendNotificationSync);
+        ok = ok && std::abs (off) < 0.01f && std::abs (level (1600.0) - off) < 0.01f;
+    }
+    std::printf ("TBX switches reach the sound: %s\n", ok ? "ok" : "FAIL");
+    return ok;
+}
+
 // JUCE's own dispatch loop can only run once per process, so use the system's.
 void runMessagesFor (int ms)
 {
@@ -266,17 +312,19 @@ int main (int argc, char* argv[])
         ok = ok && bodyOk;
         ok = checkBodyClicks (false) && ok;
         ok = checkBodyClicks (true) && ok;
+        ok = checkTbxSwitches() && ok;
     }
 
     ok = snapshotPickupMenu (folder) && ok;
 
     {
-        // A v1 session has no position, second-pickup or body parameters: loading one must switch them off.
+        // A v1 session has no position, second-pickup, body or TBX parameters: loading one must switch them off.
         PickupSwapProcessor old, p;
         auto state = old.apvts.copyState();
         for (const char* id : { ParamID::posShift, ParamID::sourcePos, ParamID::targetPos,
                                 ParamID::secondOn, ParamID::second, ParamID::secondPos,
-                                ParamID::body, ParamID::bodyAmount, ParamID::sourceBody })
+                                ParamID::body, ParamID::bodyAmount, ParamID::sourceBody,
+                                ParamID::sourceTbx, ParamID::sourceKnob, ParamID::targetTbx, ParamID::targetKnob })
             state.removeChild (state.getChildWithProperty ("id", id), nullptr);
         juce::MemoryBlock data;
         juce::AudioProcessor::copyXmlToBinary (*state.createXml(), data);
@@ -289,11 +337,16 @@ int main (int argc, char* argv[])
         body->setValueNotifyingHost (1.0f);
         auto* ownBody = p.apvts.getParameter (ParamID::sourceBody);
         ownBody->setValueNotifyingHost (1.0f);
-        const bool wasOn = ownBody->getValue() > 0.5f && shift->getValue() > 0.5f && second->getValue() > 0.5f && body->getValue() > 0.5f;
+        auto* ownTbx = p.apvts.getParameter (ParamID::sourceTbx);
+        ownTbx->setValueNotifyingHost (1.0f);
+        auto* tbx = p.apvts.getParameter (ParamID::targetTbx);
+        tbx->setValueNotifyingHost (1.0f);
+        const bool wasOn = ownTbx->getValue() > 0.5f && tbx->getValue() > 0.5f && ownBody->getValue() > 0.5f && shift->getValue() > 0.5f && second->getValue() > 0.5f && body->getValue() > 0.5f;
         p.setStateInformation (data.getData(), (int) data.getSize());
         const bool v1Ok = wasOn && state.getNumChildren() == 8 && shift->getValue() < 0.5f && second->getValue() < 0.5f
-                          && body->getValue() == 0.0f && ownBody->getValue() == 0.0f;
-        std::printf ("v1 session loads with position shift, second pickup and body off: %s\n", v1Ok ? "ok" : "FAIL");
+                          && body->getValue() == 0.0f && ownBody->getValue() == 0.0f
+                          && ownTbx->getValue() < 0.5f && tbx->getValue() < 0.5f;
+        std::printf ("v1 session loads with position shift, second pickup, body and TBX off: %s\n", v1Ok ? "ok" : "FAIL");
         ok = ok && v1Ok;
 
         shift->setValueNotifyingHost (1.0f);
@@ -321,6 +374,25 @@ int main (int argc, char* argv[])
         const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
         ok = writePng (editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f),
                        folder.getChildFile ("editor-second-pickup.png")) && ok;
+    }
+
+    {
+        // A Red Dually with a TBX at 10, made into a Strat with its TBX at 3.
+        PickupSwapProcessor p;
+        auto set = [&p] (const char* id, double v)
+        {
+            auto* param = p.apvts.getParameter (id);
+            param->setValueNotifyingHost (param->convertTo0to1 ((float) v));
+        };
+        set (ParamID::source, pickupswap::pickupIndex ("lace_red_dually"));
+        set (ParamID::target, pickupswap::pickupIndex ("strat_vintage"));
+        set (ParamID::sourceTbx, 1);
+        set (ParamID::sourceKnob, 10);
+        set (ParamID::targetTbx, 1);
+        set (ParamID::targetKnob, 3);
+        const std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+        ok = writePng (editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f),
+                       folder.getChildFile ("editor-tbx.png")) && ok;
     }
 
     {

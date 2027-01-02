@@ -23,7 +23,7 @@ and spend the effort on good pickup values and tuning by ear.
 - The window shrinks to fit when a Windows screen is too low for it
 - Test DAW / host: Logic Pro (plus the Standalone app for quick checks)
 - Code map: pickup table `Source/PickupTable.h`,
-  filter `Source/SwapFilter.h`, position shift `Source/PositionShift.h`, body `Source/BodyEffect.h`, smoothing/mixing `Source/PickupSwapEngine.h`,
+  filter `Source/SwapFilter.h`, position shift `Source/PositionShift.h`, body `Source/BodyEffect.h`, TBX knob `Source/ToneControl.h`, smoothing/mixing `Source/PickupSwapEngine.h`,
   tests `tests/DspTests.cpp`, pickup drawings `Source/PickupArt.h/.cpp`
 - Check the GUI without a DAW: build target `GuiSnapshot`, then run it with an output
   folder; it renders the window and every pickup drawing to PNG. Add `Verdana` to see the text as on Windows
@@ -128,6 +128,26 @@ do it. It runs first: string → body → position shift → swap biquad.
 - **The numbers in `kBodies` are guesses, not measurements, and have not been ear-tested.**
   Tune them with `tools/BodyTest.cpp`, which runs a recording through every body.
 
+### TBX tone knob (v5, off by default)
+Fender's stacked tone pot with a click in the middle, for the guitar being played ("Your
+instrument") and the one it should sound like, each with its own switch and knob.
+
+    signal --[ 1M section ]--+--[ 82k ]-------------------- ground
+                             +--[ 250k section ]--[ 22 nF ]-- ground   (open from 5 up)
+
+- **0 to 5** is an ordinary tone control. At the click (5) the 82k still loads the pickup: duller
+  and quieter than an ordinary tone pot at 10. **5 to 10** fades that load out.
+- **At 10** the load is ~1.08M, so the peak is sharper than with an ordinary tone pot: about
+  +2 dB at 1.6 kHz on the Red-Red Dually. It boosts nothing, it only loads less.
+- The table's f0 and Q are turned back into a circuit (~620 pF, 2 kΩ of wire per henry, and an
+  ordinary 500k tone pot in a 200k load). That pot is swapped for the TBX, which gives a new
+  f0, Q and level. Below the click the capacitor adds one shelf after the swap biquad.
+- **Your own knob only goes from 5 to 10.** Below the click the treble is gone; bringing it back
+  would take 30 dB or more and mostly bring up hiss.
+- The same TBX on both sides cancels out. Off is the same as v4.
+- **Assumes a 500k volume pot.** With 250k the real peak is lower, with or without a TBX.
+- With a second pickup, the target's TBX works on the pair together.
+
 ### Parameters
 | Param | Range | Notes |
 |---|---|---|
@@ -148,6 +168,10 @@ do it. It runs first: string → body → position shift → swap biquad.
 | Your body | Solid, Semi-hollow, Hollow, Aluminum | The guitar being played. Default Solid |
 | Body | same list | What it should sound like. Default Solid (= v3) |
 | Body strength | 0–150% | Scales the difference between the two |
+| Your TBX on | on/off | Default off (= v4) |
+| Your TBX knob | 5–10 | Default 5 (the click) |
+| Target TBX on | on/off | Default off (= v4) |
+| Target TBX knob | 0–10 | Default 5 (the click) |
 
 Position buttons (typical values, not measured): bridge 7%, middle 15%, neck 25%.
 On a bass, a Precision pickup sits near the middle spot.
@@ -251,6 +275,7 @@ menu (in Logic, the menu in the plugin window's header).
   chord a little too. Going to a body that rings longer (hollow to solid, or anything to
   aluminum) also raises hiss and hum as notes fade. Feedback from a loud amp is neither
   added nor removed.
+- **TBX on active pickups** (EMG, StingRay) isn't realistic: their preamp hides the knob from the coils.
 - Not modelled: magnetic string pull, hum and noise, dynamics or
   compression, and treble loss from the volume knob.
 
@@ -268,6 +293,8 @@ menu (in Logic, the menu in the plugin window's header).
 - **Body:** the same body twice must change nothing, a click must come out on the same
   sample it went in, the fade must match the table and end at the next pluck, going to
   another body and back must return the original, and switching must not click.
+- **TBX:** off must change nothing, the response must match the circuit (±0.5 dB from 5 to 10, ±1 dB
+  below 5 kHz when turned down further), the same knob on both sides must be flat, and it must be stable.
 - **Automation:** sweep each parameter quickly under audio. There must be no clicks
   or zipper noise.
 - **Ear test (user):** play the same riff through each target pickup and A/B against

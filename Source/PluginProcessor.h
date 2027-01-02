@@ -23,6 +23,10 @@ namespace ParamID
     inline constexpr const char* body       = "body";
     inline constexpr const char* bodyAmount = "bodyAmount";
     inline constexpr const char* sourceBody = "sourceBody";
+    inline constexpr const char* sourceTbx  = "sourceTbx";
+    inline constexpr const char* sourceKnob = "sourceTbxKnob";
+    inline constexpr const char* targetTbx  = "targetTbx";
+    inline constexpr const char* targetKnob = "targetTbxKnob";
 }
 
 class PickupSwapProcessor final : public juce::AudioProcessor
@@ -82,6 +86,10 @@ private:
     std::atomic<float>* pBody = nullptr;
     std::atomic<float>* pBodyAmount = nullptr;
     std::atomic<float>* pSourceBody = nullptr;
+    std::atomic<float>* pSourceTbx = nullptr;
+    std::atomic<float>* pSourceKnob = nullptr;
+    std::atomic<float>* pTargetTbx = nullptr;
+    std::atomic<float>* pTargetKnob = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PickupSwapProcessor)
 };

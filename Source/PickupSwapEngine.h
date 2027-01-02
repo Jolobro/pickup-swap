@@ -9,6 +9,7 @@
 #include "PickupTable.h"
 #include "PositionShift.h"
 #include "SwapFilter.h"
+#include "ToneControl.h"
 
 #include <algorithm>
 #include <array>
@@ -39,6 +40,11 @@ struct SwapSettings
     int sourceBodyIndex = 0;        // the body of the guitar being played
     int bodyIndex = 0;              // the body it should have; the same = no change
     double bodyStrength = 1.0;      // 0..1.5
+
+    bool sourceTbx = false;         // the guitar being played has a TBX tone knob...
+    double sourceTbxKnob = kTbxDetent; // ...at 5..10. Below the detent the treble is gone: nothing to bring back
+    bool targetTbx = false;         // the same for the guitar it should sound like
+    double targetTbxKnob = kTbxDetent; // 0..10
 };
 
 // Two pickups wired in parallel, as the one pickup that comes closest.
@@ -71,6 +77,7 @@ struct ResolvedSwap
     double amount;
     double targetPosition;
     bool bass;          // playing a bass: position shift uses its strings
+    Shelf shelf;        // the target's TBX knob below its detent, otherwise does nothing
 };
 
 inline ResolvedSwap resolve (const SwapSettings& s, double sampleRate)
@@ -94,7 +101,23 @@ inline ResolvedSwap resolve (const SwapSettings& s, double sampleRate)
     ResolvedSwap r;
     r.source    = { clampF (src.f0Hz), clampQ (src.q) };
     r.target    = { clampF (targetF0), clampQ (tgt.q * std::clamp (s.qTrim, 0.5, 2.0)) };
-    r.wetGainDb = (tgt.levelDb - src.levelDb) * std::clamp (s.levelMatch, 0.0, 1.0);
+
+    double sourceLevel = src.levelDb, targetLevel = tgt.levelDb;
+    if (s.sourceTbx)
+    {
+        const auto toned = applyTbx (r.source, std::clamp (s.sourceTbxKnob, kTbxDetent, kTbxMax), 500.0);
+        r.source = toned.resonance;
+        sourceLevel += toned.levelDb;
+    }
+    if (s.targetTbx)
+    {
+        const auto toned = applyTbx (r.target, s.targetTbxKnob, cable);
+        r.target = { std::fmin (toned.resonance.f0Hz, maxF), toned.resonance.q };
+        r.shelf = { std::fmin (toned.shelf.zeroHz, maxF), std::fmin (toned.shelf.poleHz, maxF) };
+        targetLevel += toned.levelDb;
+    }
+
+    r.wetGainDb = (targetLevel - sourceLevel) * std::clamp (s.levelMatch, 0.0, 1.0);
     r.outputDb  = std::clamp (s.outputDb, -12.0, 12.0);
     r.amount    = std::clamp (s.amount, 0.0, 1.0);
     r.targetPosition = tgt.position;
@@ -141,6 +164,8 @@ public:
             f.reset();
             f.setCoeffs (designSwap (current.source(), current.target(), sampleRate));
         }
+        for (auto& f : shelves)
+            f.reset();
     }
 
     void process (float* const* channels, int numChannels, int numSamples) noexcept
@@ -175,6 +200,17 @@ public:
             for (int ch = 0; ch < numChannels; ++ch)
                 filters[(size_t) ch].setCoeffs (coeffs);
 
+            const bool shelving = current.hasShelf();
+            if (shelving)
+            {
+                const auto shelf = designShelf (current.shelf(), sampleRate);
+                for (auto& f : shelves)
+                    f.setCoeffs (shelf);
+            }
+            else if (prev.hasShelf())
+                for (auto& f : shelves)
+                    f.reset();
+
             // Gains ramp linearly across the sub-block so they never step.
             const double wet0 = prev.wetGain(),    wet1 = current.wetGain();
             const double dry0 = prev.dryGain(),    dry1 = current.dryGain();
@@ -183,6 +219,7 @@ public:
             {
                 float* x = channels[ch] + start;
                 auto& f = filters[(size_t) ch];
+                auto& tone = shelves[(size_t) ch];
                 auto& p = shifters[(size_t) ch];
                 auto& b = bodies[(size_t) ch];
 
@@ -201,12 +238,15 @@ public:
                         p.push (played);
 
                     double wet = f.process (moved);
+                    if (shelving)
+                        wet = tone.process (wet);
                     if (std::fabs (wet) < 1.0e-30)
                         wet = 0.0;  // the tail's last samples would be denormal floats
                     x[i] = (float) (in  * (dry0 + (dry1 - dry0) * t)
                                   + wet * (wet0 + (wet1 - wet0) * t));
                 }
                 f.flushDenormals();
+                tone.flushDenormals();
                 b.flushDenormals();
             }
         }
@@ -220,10 +260,14 @@ private:
         double wetGainDb = 0, outputDb = 0, amount = 1;
         double sourcePos = kBridgePosition, targetPos = kNeckPosition, depth = 0, makeupDb = 0;
         double bass = 0;  // 0 = guitar strings, 1 = bass strings
+        double logZero = 0, logPole = 0;  // the TBX shelf; equal = off
         BodyChange body;
 
         Resonance source() const { return { std::exp2 (logF0s), qs }; }
         Resonance target() const { return { std::exp2 (logF0t), qt }; }
+
+        Shelf shelf() const { return { std::exp2 (logZero), std::exp2 (logPole) }; }
+        bool hasShelf() const { return std::fabs (logZero - logPole) > 0.0; }
 
         static double dbToGain (double db) { return std::pow (10.0, db / 20.0); }
         double wetGain() const { return amount * dbToGain (wetGainDb + makeupDb + outputDb); }
@@ -242,6 +286,10 @@ private:
             step (depth, g.depth);
             step (makeupDb, g.makeupDb);
             step (bass, g.bass);
+            step (logZero, g.logZero);
+            step (logPole, g.logPole);
+            if (! g.hasShelf() && std::fabs (logZero - logPole) < 1.0e-6)
+                logZero = logPole = g.logZero;  // arrive, so "off" is a true bypass
             body.glideTowards (g.body, a);
             if (std::fabs (bass - g.bass) < 1.0e-6)
                 bass = g.bass;  // arrive, so only one set of strings is computed
@@ -258,6 +306,8 @@ private:
         State s;
         s.logF0s = std::log2 (r.source.f0Hz);  s.qs = r.source.q;
         s.logF0t = std::log2 (r.target.f0Hz);  s.qt = r.target.q;
+        s.logZero = std::log2 (r.shelf.zeroHz);
+        s.logPole = std::log2 (r.shelf.poleHz);
         s.wetGainDb = r.wetGainDb;
         s.outputDb = r.outputDb;
         s.amount = r.amount;
@@ -280,6 +330,7 @@ private:
     double sampleRate = 48000.0;
     double alpha = 1.0;
     std::array<Biquad, kMaxChannels> filters;
+    std::array<Biquad, kMaxChannels> shelves;
     std::array<PositionShifter, kMaxChannels> shifters;
     std::array<BodyEffect, kMaxChannels> bodies;
 };

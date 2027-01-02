@@ -4,12 +4,13 @@
 
 #include "PluginProcessor.h"
 
-// One pickup: its picture, its name menu and who used it.
+// One pickup: its picture, its name menu, who used it and its guitar's TBX tone knob.
 // Clicking the picture opens the menu, which shows a picture of every pickup.
 class PickupCard final : public juce::Component
 {
 public:
-    PickupCard (juce::AudioProcessorValueTreeState&, const char* paramID, const juce::String& heading);
+    PickupCard (juce::AudioProcessorValueTreeState&, const char* paramID, const char* tbxID, const char* knobID,
+                const juce::String& heading);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -22,6 +23,10 @@ private:
     int pickup = 0;  // table index
     juce::ComboBox box;
     juce::ParameterAttachment attachment;
+    juce::ToggleButton tbx { "TBX knob" };
+    juce::Slider knob { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::AudioProcessorValueTreeState::ButtonAttachment tbxAttachment;
+    juce::AudioProcessorValueTreeState::SliderAttachment knobAttachment;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PickupCard)
 };

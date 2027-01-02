@@ -5,6 +5,7 @@
 #include "PickupTable.h"
 
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -239,6 +240,10 @@ void testAutomation()
         { "body (switch every 10 ms)", [] (SwapSettings& s, double ph) { s.bodyIndex = (int) (ph * 100) % kNumBodies; } },
         { "your body (switch every 10 ms)", [] (SwapSettings& s, double ph) { s.sourceBodyIndex = (int) (ph * 100) % kNumBodies; } },
         { "body strength",  [] (SwapSettings& s, double ph) { s.bodyIndex = 2; s.bodyStrength = 0.75 + 0.75 * std::sin (2 * kPi * 10 * ph); } },
+        { "your TBX on/off (every 50 ms)", [] (SwapSettings& s, double ph) { s.sourceTbx = (int) (ph * 20) % 2 == 0; } },
+        { "your TBX knob",   [] (SwapSettings& s, double ph) { s.sourceTbx = true; s.sourceTbxKnob = 7.5 + 2.5 * std::sin (2 * kPi * 10 * ph); } },
+        { "target TBX on/off (every 50 ms)", [] (SwapSettings& s, double ph) { s.targetTbx = (int) (ph * 20) % 2 == 0; s.targetTbxKnob = 0.0; } },
+        { "target TBX knob", [] (SwapSettings& s, double ph) { s.targetTbx = true; s.targetTbxKnob = 5.0 + 5.0 * std::sin (2 * kPi * 10 * ph); } },
         { "output",         [] (SwapSettings& s, double ph) { s.outputDb = 12.0 * std::sin (2 * kPi * 10 * ph); } },
     };
 
@@ -762,6 +767,144 @@ void testBody()
 }
 
 // ---------------------------------------------------------------------------
+// The circuit, solved with complex numbers instead of the engine's poles and zeros.
+double circuitMagnitude (const PickupCircuit& p, bool tbx, double knob, double fHz)
+{
+    const std::complex<double> s (0.0, 2.0 * kPi * fHz);
+    std::complex<double> load = p.load + s * p.c;
+    if (tbx)
+    {
+        const TbxParts t (knob);
+        std::complex<double> lower = 1.0 / TbxParts::kResistor;
+        if (t.hasCap)
+            lower += 1.0 / (t.lower + 1.0 / (s * TbxParts::kCap));
+        load = p.loadLeft + s * p.c + 1.0 / (t.upper + 1.0 / lower);
+    }
+    return 1.0 / std::abs (1.0 + (p.r + s * p.l) * load);
+}
+
+void testTbx()
+{
+    std::printf ("TBX: off changes nothing, matches the circuit, the same on both sides is flat, stable\n");
+
+    auto run = [] (const SwapSettings& s, double fs, std::vector<float> buf)
+    {
+        PickupSwapEngine e;
+        e.prepare (fs);
+        e.setSettings (s);
+        e.reset();
+        float* chans[] = { buf.data() };
+        e.process (chans, 1, (int) buf.size());
+        return buf;
+    };
+    auto response = [] (const SwapSettings& s, double f, double fs)
+    {
+        const auto r = resolve (s, fs);
+        return db (digitalMagnitude (designSwap (r.source, r.target, fs), f, fs))
+             + db (digitalMagnitude (designShelf (r.shelf, fs), f, fs)) + r.wetGainDb;
+    };
+
+    // Off: the knobs do nothing, also after the TBX has been on.
+    {
+        const auto in = noise (48000);
+        const auto plain = run ({}, 48000.0, in);
+        check (run ({ .sourceTbxKnob = 5.0, .targetTbxKnob = 0.0 }, 48000.0, in) == plain, "the knobs work while the TBX is off");
+
+        PickupSwapEngine e;
+        e.prepare (48000.0);
+        e.setSettings ({ .sourceTbx = true, .targetTbx = true, .targetTbxKnob = 2.0 });
+        e.reset();
+        auto buf = in;
+        float* chans[] = { buf.data() };
+        e.process (chans, 1, (int) buf.size());
+        e.setSettings ({});
+        std::vector<float> silence (96000, 0.0f);
+        float* quiet[] = { silence.data() };
+        e.process (quiet, 1, (int) silence.size());
+        buf = in;
+        e.process (chans, 1, (int) buf.size());
+        double worst = 0.0;
+        for (size_t i = 0; i < buf.size(); ++i)
+            worst = std::fmax (worst, std::fabs ((double) buf[i] - plain[i]));
+        check (worst < 1.0e-5, "switching the TBX off does not return to the plain sound: " + std::to_string (worst));
+    }
+
+    // Target TBX on the same pickup: the filter must be the circuit with the TBX over the one without.
+    // Turned down, the corners lie far apart and the bilinear transform squeezes the top more:
+    // that only matters above 5 kHz, where the knob is taking the treble away anyway.
+    struct Region { const char* what; double limit, worst; std::string where; };
+    Region regions[] = { { "5 to 10, below 10 kHz", 0.5, 0.0, {} }, { "0 to 5, below 5 kHz", 1.0, 0.0, {} }, { "0 to 5, 5 to 10 kHz", 3.0, 0.0, {} } };
+    for (double fs : kSampleRates)
+        for (int p = 0; p < kNumPickups; ++p)
+            for (double cable : { 300.0, 500.0, 1500.0 })
+                for (double knob : { 0.0, 0.5, 1.0, 2.0, 2.5, 3.0, 4.0, 4.9, 5.0, 6.0, 7.5, 10.0 })
+                {
+                    const SwapSettings s { .sourceIndex = p, .targetIndex = p, .cablePf = cable, .targetTbx = true, .targetTbxKnob = knob };
+                    auto plain = s;
+                    plain.targetTbx = false;
+                    const auto untoned = resolve (plain, fs);
+                    const PickupCircuit circuit (untoned.target, cable);
+                    for (double f : logSweep (20.0, 10000.0, 60))
+                    {
+                        const double want = db (circuitMagnitude (circuit, true, knob, f) / circuitMagnitude (circuit, false, 0.0, f))
+                                          + db (analogSwapMagnitude (untoned.source, untoned.target, f));
+                        const double err = std::fabs (response (s, f, fs) - want);
+                        auto& region = regions[knob >= kTbxDetent ? 0 : f < 5000.0 ? 1 : 2];
+                        if (err > region.worst)
+                        {
+                            region.worst = err;
+                            region.where = name (p) + ", knob " + std::to_string (knob) + ", cable " + std::to_string ((int) cable)
+                                  + " @ " + std::to_string ((int) fs) + " Hz, f = " + std::to_string ((int) f) + " Hz";
+                        }
+                    }
+                }
+    for (const auto& region : regions)
+    {
+        std::printf ("  knob %s: at most %.3f dB from the circuit (%s)\n", region.what, region.worst, region.where.c_str());
+        check (region.worst <= region.limit, "TBX response error " + std::to_string (region.worst) + " dB: " + region.where);
+    }
+
+    // The same knob on both guitars cancels out.
+    double uneven = 0.0;
+    for (int p = 0; p < kNumPickups; ++p)
+        for (double knob : { 5.0, 7.0, 10.0 })
+            for (double f : logSweep (20.0, 20000.0, 100))
+                uneven = std::fmax (uneven, std::fabs (response ({ .sourceIndex = p, .targetIndex = p, .sourceTbx = true, .sourceTbxKnob = knob,
+                                                                  .targetTbx = true, .targetTbxKnob = knob }, f, 48000.0)));
+    check (uneven <= 0.01, "the same TBX on both sides is not flat: " + std::to_string (uneven) + " dB");
+
+    // For the eye: the red Dually, TBX against an ordinary tone pot.
+    const int dually = pickupIndex ("lace_red_dually");
+    for (double knob : { 0.0, 2.5, 5.0, 7.5, 10.0 })
+    {
+        std::printf ("  Dually, TBX at %4.1f:", knob);
+        for (double f : { 100.0, 500.0, 1000.0, 1600.0, 3000.0, 5000.0 })
+            std::printf ("  %+5.1f dB @ %.0f", response ({ .sourceIndex = dually, .targetIndex = dually, .targetTbx = true, .targetTbxKnob = knob }, f, 48000.0), f);
+        std::printf ("\n");
+    }
+    check (response ({ .sourceIndex = dually, .targetIndex = dually, .targetTbx = true, .targetTbxKnob = 10.0 }, 1600.0, 48000.0) > 0.5, "a TBX at 10 is not brighter");
+    check (response ({ .sourceIndex = dually, .targetIndex = dually, .sourceTbx = true, .sourceTbxKnob = 10.0 }, 1600.0, 48000.0) < -0.5, "your TBX at 10 is not taken off");
+
+    // Loud noise, then silence, at the extremes.
+    for (double fs : { 44100.0, 96000.0, 192000.0 })
+        for (int p = 0; p < kNumPickups; ++p)
+            for (double res : { -1.0, 1.0 })
+                for (double q : { 0.5, 2.0 })
+                    for (double cable : { 300.0, 1500.0 })
+                        for (double knob : { 0.0, 2.0, 4.9, 5.0, 10.0 })
+                        {
+                            auto in = noise (4000);
+                            in.resize (4000 + (size_t) fs / 4, 0.0f);
+                            const auto out = run ({ .sourceIndex = dually, .targetIndex = p, .resonanceTrimOct = res, .qTrim = q, .cablePf = cable,
+                                                    .sourceTbx = true, .sourceTbxKnob = 5.0, .targetTbx = true, .targetTbxKnob = knob }, fs, in);
+                            bool ok = std::fabs (out.back()) < 1.0e-4;
+                            for (float y : out)
+                                ok = ok && std::isfinite (y) && std::fpclassify (y) != FP_SUBNORMAL && std::fabs (y) < 200.0f;
+                            check (ok, "unstable: TBX at " + std::to_string (knob) + " on " + name (p) + " @ " + std::to_string ((int) fs) + " Hz");
+                        }
+}
+
+// ---------------------------------------------------------------------------
 void testTables()
 {
     std::printf ("Tables: pickups and bodies are well formed\n");
@@ -799,6 +942,7 @@ int main (int argc, char** argv)
         { "position",        testPositionShift },
         { "second",          testSecondPickup },
         { "body",            testBody },
+        { "tbx",             testTbx },
         { "automation",      testAutomation },
     };
 
